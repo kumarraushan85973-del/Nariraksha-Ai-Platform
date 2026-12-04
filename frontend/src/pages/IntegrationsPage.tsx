@@ -1,0 +1,319 @@
+import { Check, Cpu, ExternalLink, KeyRound, Play, Plus, ShieldCheck, X } from 'lucide-react';
+import React, { useState } from 'react';
+import { StatusBadge } from '../components/StatusBadge';
+import { api } from '../services/api';
+import type {
+  AiProviderHealth,
+  AiProviderId,
+  NotificationProviderHealth,
+  UserSettings,
+} from '../types';
+
+export const IntegrationsPage: React.FC<{
+  settings: UserSettings;
+  aiProviders: AiProviderHealth[];
+  notificationProviders: NotificationProviderHealth[];
+  onRefresh: () => Promise<void>;
+}> = ({ settings, aiProviders, notificationProviders, onRefresh }) => {
+  const [threshold, setThreshold] = useState(settings.confidenceThreshold);
+  const [countdown, setCountdown] = useState(settings.countdownSeconds);
+  const [activeProvider, setActiveProvider] = useState<AiProviderId>(settings.activeAiProvider);
+  const [language, setLanguage] = useState<'en' | 'hi' | 'bilingual'>(settings.preferredLanguage);
+  const [consentCloudAudio, setConsentCloudAudio] = useState(settings.consentCloudAudio);
+  const [testMode, setTestMode] = useState(settings.testMode);
+  const [customKeywords, setCustomKeywords] = useState<string[]>(settings.customKeywords);
+  const [newKeyword, setNewKeyword] = useState('');
+  const [saving, setSaving] = useState(false);
+  const [testOutput, setTestOutput] = useState<string | null>(null);
+  const [saveMsg, setSaveMsg] = useState<string | null>(null);
+
+  const saveSettings = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setSaving(true);
+    setSaveMsg(null);
+    try {
+      await api.updateSettings({
+        confidenceThreshold: threshold,
+        countdownSeconds: countdown,
+        activeAiProvider: activeProvider,
+        preferredLanguage: language,
+        consentCloudAudio,
+        testMode,
+        customKeywords,
+      });
+      setSaveMsg('Safety & AI settings saved.');
+      await onRefresh();
+    } catch (err) {
+      setSaveMsg(err instanceof Error ? err.message : 'Failed to update settings');
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const runAdapterTest = async (type: 'ai' | 'notification', providerId: string) => {
+    setTestOutput(`Testing ${type} adapter "${providerId}"...`);
+    try {
+      const res = await api.testIntegration({ type, providerId });
+      setTestOutput(JSON.stringify(res, null, 2));
+    } catch (err) {
+      setTestOutput(`Test notice: ${err instanceof Error ? err.message : 'Test failed'}`);
+    }
+  };
+
+  const addKeyword = () => {
+    const trimmed = newKeyword.trim();
+    if (!trimmed || customKeywords.includes(trimmed)) return;
+    setCustomKeywords([...customKeywords, trimmed]);
+    setNewKeyword('');
+  };
+
+  return (
+    <div className="space-y-6">
+      <div className="flex flex-wrap items-center justify-between gap-4">
+        <div>
+          <h2 className="font-display text-2xl font-extrabold">AI Providers, Notification Adapters & Safety Config</h2>
+          <p className="text-sm text-slate-500 dark:text-slate-400">
+            API keys are stored exclusively in backend environment variables and never exposed to the browser.
+          </p>
+        </div>
+        <a
+          href="/api/docs"
+          target="_blank"
+          rel="noreferrer"
+          className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl border border-slate-200 dark:border-slate-700 text-xs font-semibold hover:bg-slate-100 dark:hover:bg-slate-800"
+        >
+          Swagger / OpenAPI Docs <ExternalLink className="w-3.5 h-3.5" />
+        </a>
+      </div>
+
+      {/* Settings Form */}
+      <form
+        onSubmit={saveSettings}
+        className="rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 p-6 space-y-5"
+      >
+        <div className="flex items-center justify-between flex-wrap gap-2">
+          <h3 className="font-display font-bold text-base flex items-center gap-2">
+            <ShieldCheck className="w-4 h-4 text-rose-500" /> Detection & Privacy Settings
+          </h3>
+          {saveMsg && <span className="text-xs font-semibold text-emerald-500">{saveMsg}</span>}
+        </div>
+
+        <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-4">
+          <div>
+            <label className="block text-xs text-slate-500 mb-1">Active AI Provider</label>
+            <select
+              value={activeProvider}
+              onChange={(e) => setActiveProvider(e.target.value as AiProviderId)}
+              className="w-full px-3 py-2 rounded-xl bg-slate-100 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-sm"
+            >
+              <option value="local_fallback">Local On-Device AI (Offline)</option>
+              <option value="gemini">Google Gemini Adapter</option>
+              <option value="openai">OpenAI (GPT + Whisper)</option>
+              <option value="custom_http">Custom External AI Endpoint</option>
+            </select>
+          </div>
+
+          <div>
+            <label className="block text-xs text-slate-500 mb-1">Speech Recognition Language</label>
+            <select
+              value={language}
+              onChange={(e) => setLanguage(e.target.value as 'en' | 'hi' | 'bilingual')}
+              className="w-full px-3 py-2 rounded-xl bg-slate-100 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-sm"
+            >
+              <option value="bilingual">Bilingual (English + Hindi)</option>
+              <option value="en">English (en-IN)</option>
+              <option value="hi">Hindi (hi-IN)</option>
+            </select>
+          </div>
+
+          <div>
+            <label className="block text-xs text-slate-500 mb-1">
+              Confidence Threshold ({Math.round(threshold * 100)}%)
+            </label>
+            <input
+              type="range"
+              min="0.40"
+              max="0.95"
+              step="0.02"
+              value={threshold}
+              onChange={(e) => setThreshold(Number(e.target.value))}
+              className="w-full accent-rose-600 mt-2"
+            />
+          </div>
+
+          <div>
+            <label className="block text-xs text-slate-500 mb-1">
+              Cancellation Countdown ({countdown}s)
+            </label>
+            <input
+              type="range"
+              min="5"
+              max="25"
+              step="1"
+              value={countdown}
+              onChange={(e) => setCountdown(Number(e.target.value))}
+              className="w-full accent-rose-600 mt-2"
+            />
+          </div>
+        </div>
+
+        {/* Custom Keywords */}
+        <div className="space-y-2">
+          <label className="block text-xs text-slate-500">Configurable Emergency Keywords (English / Hindi / Hinglish)</label>
+          <div className="flex flex-wrap gap-2">
+            {['help', 'save me', 'bachao', 'madad karo', 'emergency'].map((core) => (
+              <span
+                key={core}
+                className="px-2.5 py-1 rounded-full bg-slate-100 dark:bg-slate-800 text-xs text-slate-600 dark:text-slate-300"
+              >
+                {core} (built-in)
+              </span>
+            ))}
+            {customKeywords.map((kw) => (
+              <span
+                key={kw}
+                className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-rose-500/15 text-rose-600 dark:text-rose-300 text-xs font-semibold"
+              >
+                {kw}
+                <button
+                  type="button"
+                  onClick={() => setCustomKeywords(customKeywords.filter((k) => k !== kw))}
+                >
+                  <X className="w-3 h-3" />
+                </button>
+              </span>
+            ))}
+          </div>
+          <div className="flex gap-2 max-w-md pt-1">
+            <input
+              type="text"
+              value={newKeyword}
+              onChange={(e) => setNewKeyword(e.target.value)}
+              placeholder="Add custom phrase..."
+              className="flex-1 px-3 py-1.5 rounded-xl bg-slate-100 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-xs"
+            />
+            <button
+              type="button"
+              onClick={addKeyword}
+              className="px-3 py-1.5 rounded-xl border border-slate-200 dark:border-slate-700 text-xs font-semibold flex items-center gap-1"
+            >
+              <Plus className="w-3.5 h-3.5" /> Add
+            </button>
+          </div>
+        </div>
+
+        {/* Privacy & Test Mode Checkboxes */}
+        <div className="grid grid-cols-1 md:grid-cols-2 gap-4 pt-2">
+          <label className="flex items-start gap-2.5 p-3 rounded-xl bg-slate-50 dark:bg-slate-800/60 border border-slate-200 dark:border-slate-700 text-xs cursor-pointer">
+            <input
+              type="checkbox"
+              checked={testMode}
+              onChange={(e) => setTestMode(e.target.checked)}
+              className="mt-0.5 rounded text-rose-600"
+            />
+            <div>
+              <span className="font-bold block">Prototype Test Mode (Recommended for Demos)</span>
+              <span className="text-slate-500">
+                Simulates alert dispatch in sandbox and never contacts real emergency services or paid SMS gateways.
+              </span>
+            </div>
+          </label>
+
+          <label className="flex items-start gap-2.5 p-3 rounded-xl bg-slate-50 dark:bg-slate-800/60 border border-slate-200 dark:border-slate-700 text-xs cursor-pointer">
+            <input
+              type="checkbox"
+              checked={consentCloudAudio}
+              onChange={(e) => setConsentCloudAudio(e.target.checked)}
+              className="mt-0.5 rounded text-rose-600"
+            />
+            <div>
+              <span className="font-bold block">Allow Cloud AI Audio Segments (Explicit Consent)</span>
+              <span className="text-slate-500">
+                Off by default. Only acoustic summary telemetry & text transcripts are sent unless you opt in here.
+              </span>
+            </div>
+          </label>
+        </div>
+
+        <button
+          type="submit"
+          disabled={saving}
+          className="px-5 py-2.5 rounded-xl bg-rose-600 hover:bg-rose-500 text-white font-semibold text-sm flex items-center gap-2"
+        >
+          <Check className="w-4 h-4" /> {saving ? 'Saving...' : 'Save Configuration'}
+        </button>
+      </form>
+
+      {/* AI & Notification Adapters */}
+      <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
+        <div className="rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 p-5 space-y-3">
+          <h3 className="font-display font-bold text-base flex items-center gap-2">
+            <Cpu className="w-4 h-4 text-indigo-500" /> AI Provider Adapters
+          </h3>
+          {aiProviders.map((p) => (
+            <div
+              key={p.id}
+              className="p-3.5 rounded-xl bg-slate-50 dark:bg-slate-800/50 border border-slate-200 dark:border-slate-800 space-y-2"
+            >
+              <div className="flex items-center justify-between gap-2">
+                <span className="font-bold text-sm">{p.name}</span>
+                <div className="flex items-center gap-2">
+                  <StatusBadge
+                    tone={p.status === 'healthy' ? 'green' : p.status === 'not_configured' ? 'slate' : 'amber'}
+                    label={p.status === 'not_configured' ? 'Not Configured' : p.status}
+                  />
+                  <button
+                    type="button"
+                    onClick={() => runAdapterTest('ai', p.id)}
+                    className="px-2.5 py-1 rounded-lg bg-slate-900 dark:bg-slate-700 text-white text-xs font-semibold flex items-center gap-1"
+                  >
+                    <Play className="w-3 h-3" /> Test
+                  </button>
+                </div>
+              </div>
+              <p className="text-xs text-slate-500">{p.message}</p>
+            </div>
+          ))}
+        </div>
+
+        <div className="rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 p-5 space-y-3">
+          <h3 className="font-display font-bold text-base flex items-center gap-2">
+            <KeyRound className="w-4 h-4 text-rose-500" /> Notification Gateway Adapters
+          </h3>
+          {notificationProviders.map((n) => (
+            <div
+              key={n.channel}
+              className="p-3.5 rounded-xl bg-slate-50 dark:bg-slate-800/50 border border-slate-200 dark:border-slate-800 space-y-2"
+            >
+              <div className="flex items-center justify-between gap-2">
+                <span className="font-bold text-sm uppercase">
+                  {n.channel} • {n.provider}
+                </span>
+                <div className="flex items-center gap-2">
+                  <StatusBadge
+                    tone={n.configured ? 'green' : 'amber'}
+                    label={n.configured ? 'Configured' : 'Not Configured'}
+                  />
+                  <button
+                    type="button"
+                    onClick={() => runAdapterTest('notification', n.channel)}
+                    className="px-2.5 py-1 rounded-lg bg-slate-900 dark:bg-slate-700 text-white text-xs font-semibold flex items-center gap-1"
+                  >
+                    <Play className="w-3 h-3" /> Test
+                  </button>
+                </div>
+              </div>
+              <p className="text-xs text-slate-500">{n.message}</p>
+            </div>
+          ))}
+        </div>
+      </div>
+
+      {testOutput && (
+        <div className="rounded-2xl bg-slate-950 text-emerald-300 border border-slate-800 p-4 font-mono text-xs overflow-x-auto whitespace-pre-wrap">
+          {testOutput}
+        </div>
+      )}
+    </div>
+  );
+};

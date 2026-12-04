@@ -1,0 +1,42 @@
+import { Router } from 'express';
+import { env } from '../config/env';
+import { getDb } from '../db';
+import { aiOrchestrator } from '../services/ai/aiOrchestrator';
+import { notificationService } from '../services/notifications/notificationService';
+
+const router = Router();
+
+router.get('/', async (_req, res) => {
+  const db = getDb();
+  let dbHealthy = false;
+  try {
+    await db.query('SELECT 1 as ok');
+    dbHealthy = true;
+  } catch {
+    dbHealthy = false;
+  }
+
+  const aiProviders = await aiOrchestrator.getAllHealth();
+  const notificationProviders = notificationService.getAllHealth();
+
+  res.status(dbHealthy ? 200 : 503).json({
+    status: dbHealthy ? 'ok' : 'degraded',
+    service: 'NariRaksha AI Backend',
+    version: '1.0.0',
+    timestamp: new Date().toISOString(),
+    uptimeSeconds: Math.round(process.uptime()),
+    database: {
+      client: db.client,
+      connected: dbHealthy,
+    },
+    prototypeTestMode: env.prototypeTestMode,
+    aiProviders: aiProviders.map((p) => ({ id: p.id, status: p.status, configured: p.configured })),
+    notificationProviders: notificationProviders.map((n) => ({
+      channel: n.channel,
+      status: n.status,
+      configured: n.configured,
+    })),
+  });
+});
+
+export default router;
