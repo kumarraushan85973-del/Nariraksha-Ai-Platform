@@ -28,6 +28,8 @@ export async function getUserSettings(userId: string) {
     countdown_seconds: number;
     active_ai_provider: string;
     consent_cloud_audio: boolean | number;
+    auto_record_sos_evidence?: boolean | number;
+    auto_share_live_location?: boolean | number;
     test_mode: boolean | number;
     preferred_language: string;
     updated_at: string;
@@ -41,6 +43,8 @@ export async function getUserSettings(userId: string) {
       countdownSeconds: 10,
       activeAiProvider: 'local_fallback' as const,
       consentCloudAudio: false,
+      autoRecordSosEvidence: true,
+      autoShareLiveLocation: true,
       testMode: true,
       preferredLanguage: 'bilingual' as const,
     };
@@ -61,6 +65,10 @@ export async function getUserSettings(userId: string) {
     countdownSeconds: Number(row.countdown_seconds),
     activeAiProvider: row.active_ai_provider,
     consentCloudAudio: Boolean(row.consent_cloud_audio),
+    autoRecordSosEvidence:
+      row.auto_record_sos_evidence === undefined ? true : Boolean(row.auto_record_sos_evidence),
+    autoShareLiveLocation:
+      row.auto_share_live_location === undefined ? true : Boolean(row.auto_share_live_location),
     testMode: Boolean(row.test_mode),
     preferredLanguage: row.preferred_language as 'en' | 'hi' | 'bilingual',
   };
@@ -326,4 +334,123 @@ export async function cancelEmergencyAlert(userId: string, alertId: string, reas
   emitToUser(userId, 'emergency:cancelled', result);
   logger.info('emergency', 'Emergency alert cancelled as false alarm', { alertId, reason });
   return result;
+}
+
+export async function recordLiveSosLocation(input: {
+  userId: string;
+  alertId: string;
+  latitude: number;
+  longitude: number;
+  accuracy?: number | null;
+  source?: string;
+}) {
+  const db = getDb();
+  const alertRes = await db.query<{ id: string; status: string }>(
+    'SELECT id, status FROM emergency_alerts WHERE id = $1 AND user_id = $2',
+    [input.alertId, input.userId]
+  );
+
+  if (alertRes.rows.length === 0) {
+    return { error: 'ALERT_NOT_FOUND' as const };
+  }
+  if (alertRes.rows[0].status === 'cancelled_false_alarm') {
+    return { error: 'ALERT_CANCELLED' as const };
+  }
+
+  const mapsUrl = `https://www.google.com/maps?q=${input.latitude},${input.longitude}`;
+  const recordedAt = new Date().toISOString();
+  const pointId = uuidv4();
+  const locId = uuidv4();
+  const source = input.source || 'browser_gps';
+
+  await db.query(
+    `INSERT INTO emergency_location_updates (
+      id, alert_id, user_id, latitude, longitude, accuracy, maps_url, source, recorded_at
+    ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)`,
+    [
+      pointId,
+      input.alertId,
+      input.userId,
+      input.latitude,
+      input.longitude,
+      input.accuracy ?? null,
+      mapsUrl,
+      source,
+      recordedAt,
+    ]
+  );
+
+  await db.query(
+    `INSERT INTO locations (id, user_id, latitude, longitude, accuracy, address_label, maps_url, source, recorded_at)
+     VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)`,
+    [
+      locId,
+      input.userId,
+      input.latitude,
+      input.longitude,
+      input.accuracy ?? null,
+      'Live SOS Tracking Ping',
+      mapsUrl,
+      source === 'manual_fallback' ? 'manual_fallback' : 'browser_gps',
+      recordedAt,
+    ]
+  );
+
+  await db.query(
+    'UPDATE emergency_alerts SET latitude = $1, longitude = $2, maps_url = $3 WHERE id = $4 AND user_id = $5',
+    [input.latitude, input.longitude, mapsUrl, input.alertId, input.userId]
+  );
+
+  const point = {
+    id: pointId,
+    alertId: input.alertId,
+    latitude: input.latitude,
+    longitude: input.longitude,
+    accuracy: input.accuracy ?? null,
+    mapsUrl,
+    source,
+    recordedAt,
+  };
+
+  emitToUser(input.userId, 'location:updated', {
+    id: locId,
+    latitude: input.latitude,
+    longitude: input.longitude,
+    accuracy: input.accuracy ?? null,
+    addressLabel: 'Live SOS Tracking Ping',
+    mapsUrl,
+    source: source === 'manual_fallback' ? 'manual_fallback' : 'browser_gps',
+    recordedAt,
+  });
+  emitToUser(input.userId, 'emergency:location_trail', point);
+
+  return { point };
+}
+
+export async function getSosLocationTrail(alertId: string) {
+  const db = getDb();
+  const res = await db.query<{
+    id: string;
+    alert_id: string;
+    latitude: number;
+    longitude: number;
+    accuracy: number | null;
+    maps_url: string;
+    source: string;
+    recorded_at: string;
+  }>(
+    'SELECT id, alert_id, latitude, longitude, accuracy, maps_url, source, recorded_at FROM emergency_location_updates WHERE alert_id = $1 ORDER BY recorded_at DESC LIMIT 50',
+    [alertId]
+  );
+
+  return res.rows.map((r) => ({
+    id: r.id,
+    alertId: r.alert_id,
+    latitude: Number(r.latitude),
+    longitude: Number(r.longitude),
+    accuracy: r.accuracy !== null ? Number(r.accuracy) : null,
+    mapsUrl: r.maps_url,
+    source: r.source,
+    recordedAt: r.recorded_at,
+  }));
 }

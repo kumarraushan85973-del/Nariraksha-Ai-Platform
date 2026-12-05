@@ -20,6 +20,12 @@ export const IntegrationsPage: React.FC<{
   const [activeProvider, setActiveProvider] = useState<AiProviderId>(settings.activeAiProvider);
   const [language, setLanguage] = useState<'en' | 'hi' | 'bilingual'>(settings.preferredLanguage);
   const [consentCloudAudio, setConsentCloudAudio] = useState(settings.consentCloudAudio);
+  const [autoRecordSosEvidence, setAutoRecordSosEvidence] = useState(
+    settings.autoRecordSosEvidence ?? true
+  );
+  const [autoShareLiveLocation, setAutoShareLiveLocation] = useState(
+    settings.autoShareLiveLocation ?? true
+  );
   const [testMode, setTestMode] = useState(settings.testMode);
   const [customKeywords, setCustomKeywords] = useState<string[]>(settings.customKeywords);
   const [newKeyword, setNewKeyword] = useState('');
@@ -38,6 +44,8 @@ export const IntegrationsPage: React.FC<{
         activeAiProvider: activeProvider,
         preferredLanguage: language,
         consentCloudAudio,
+        autoRecordSosEvidence,
+        autoShareLiveLocation,
         testMode,
         customKeywords,
       });
@@ -204,6 +212,36 @@ export const IntegrationsPage: React.FC<{
 
         {/* Privacy & Test Mode Checkboxes */}
         <div className="grid grid-cols-1 md:grid-cols-2 gap-4 pt-2">
+          <label className="flex items-start gap-2.5 p-3 rounded-xl bg-slate-50 dark:bg-slate-800/60 border border-slate-200 dark:border-slate-700 text-xs cursor-pointer">
+            <input
+              type="checkbox"
+              checked={autoRecordSosEvidence}
+              onChange={(e) => setAutoRecordSosEvidence(e.target.checked)}
+              className="mt-0.5 rounded text-rose-600"
+            />
+            <div>
+              <span className="font-bold block">Auto-Record Camera & Audio on Active SOS</span>
+              <span className="text-slate-500">
+                Automatically records camera + audio evidence when an SOS triggers; discards automatically if cancelled as false alarm.
+              </span>
+            </div>
+          </label>
+
+          <label className="flex items-start gap-2.5 p-3 rounded-xl bg-slate-50 dark:bg-slate-800/60 border border-slate-200 dark:border-slate-700 text-xs cursor-pointer">
+            <input
+              type="checkbox"
+              checked={autoShareLiveLocation}
+              onChange={(e) => setAutoShareLiveLocation(e.target.checked)}
+              className="mt-0.5 rounded text-rose-600"
+            />
+            <div>
+              <span className="font-bold block">Auto-Share Live GPS While Active SOS</span>
+              <span className="text-slate-500">
+                Streams continuous live GPS coordinates during active SOS; stops automatically if cancelled as false alarm.
+              </span>
+            </div>
+          </label>
+
           <label className="flex items-start gap-2.5 p-3 rounded-xl bg-slate-50 dark:bg-slate-800/60 border border-slate-200 dark:border-slate-700 text-xs cursor-pointer">
             <input
               type="checkbox"

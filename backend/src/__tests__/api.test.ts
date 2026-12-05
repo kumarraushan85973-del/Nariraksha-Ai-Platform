@@ -285,4 +285,67 @@ describe('NariRaksha AI Backend API & AI Pipeline', () => {
     assert.equal(res.body.testAnalysis.fallbackUsed, true);
     assert.equal(res.body.testAnalysis.providerUsed, 'local_fallback');
   });
+
+  it('SOS evidence upload stores camera/audio clip and serves it to the owner', async () => {
+    const sampleWebmBase64 = Buffer.from('WEBM_DEMO_BYTES_1234567890').toString('base64');
+    const uploadRes = await request(app)
+      .post(`/api/emergency/${createdAlertId}/evidence`)
+      .set('Authorization', `Bearer ${authToken}`)
+      .send({
+        mediaType: 'video_audio',
+        mimeType: 'video/webm',
+        dataBase64: sampleWebmBase64,
+        durationMs: 4200,
+      });
+    assert.equal(uploadRes.status, 201);
+    assert.equal(uploadRes.body.evidence.alertId, createdAlertId);
+    assert.equal(uploadRes.body.evidence.mediaType, 'video_audio');
+    const evidenceId = uploadRes.body.evidence.id;
+
+    const fetchRes = await request(app)
+      .get(`/api/emergency/evidence/${evidenceId}`)
+      .set('Authorization', `Bearer ${authToken}`);
+    assert.equal(fetchRes.status, 200);
+
+    const histRes = await request(app)
+      .get('/api/emergency/history')
+      .set('Authorization', `Bearer ${authToken}`);
+    assert.equal(histRes.status, 200);
+    const matching = histRes.body.alerts.find((a: { id: string }) => a.id === createdAlertId);
+    assert.ok(matching);
+    assert.equal(matching.evidence.length, 1);
+
+    const listRes = await request(app)
+      .get('/api/emergency/evidence')
+      .set('Authorization', `Bearer ${authToken}`);
+    assert.equal(listRes.status, 200);
+    assert.ok(listRes.body.evidence.some((e: { id: string }) => e.id === evidenceId));
+
+    const delEvRes = await request(app)
+      .delete(`/api/emergency/evidence/${evidenceId}`)
+      .set('Authorization', `Bearer ${authToken}`);
+    assert.equal(delEvRes.status, 200);
+    assert.equal(delEvRes.body.deleted, true);
+  });
+
+  it('Live SOS location sharing records GPS trail and updates active alert', async () => {
+    const ping1 = await request(app)
+      .post(`/api/emergency/${createdAlertId}/location`)
+      .set('Authorization', `Bearer ${authToken}`)
+      .send({ latitude: 28.6139, longitude: 77.209, accuracy: 8, source: 'browser_gps' });
+    assert.equal(ping1.status, 201);
+    assert.equal(ping1.body.point.mapsUrl, 'https://www.google.com/maps?q=28.6139,77.209');
+
+    const ping2 = await request(app)
+      .post(`/api/emergency/${createdAlertId}/location`)
+      .set('Authorization', `Bearer ${authToken}`)
+      .send({ latitude: 28.6145, longitude: 77.2102, accuracy: 6, source: 'browser_gps' });
+    assert.equal(ping2.status, 201);
+
+    const trailRes = await request(app)
+      .get(`/api/emergency/${createdAlertId}/location-trail`)
+      .set('Authorization', `Bearer ${authToken}`);
+    assert.equal(trailRes.status, 200);
+    assert.equal(trailRes.body.trail.length, 2);
+  });
 });

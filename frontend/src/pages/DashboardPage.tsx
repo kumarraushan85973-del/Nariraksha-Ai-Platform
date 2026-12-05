@@ -2,6 +2,7 @@ import {
   AlertTriangle,
   CheckCircle2,
   Cpu,
+  Film,
   MapPin,
   Mic,
   ShieldAlert,
@@ -331,6 +332,55 @@ export const DashboardPage: React.FC<{
             ))}
           </div>
         </div>
+      </div>
+
+      {/* Recorded Video & Audio Evidence Summary Section */}
+      <div className="rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 p-5 space-y-3">
+        <div className="flex items-center justify-between">
+          <h3 className="font-display font-bold text-base flex items-center gap-2">
+            <Film className="w-4 h-4 text-rose-500" /> Recorded Video & Audio Evidence ({(dashboard.recentEvidence || []).length})
+          </h3>
+          <button
+            type="button"
+            onClick={() => onNavigate('evidence')}
+            className="text-xs font-semibold text-rose-600 dark:text-rose-400 hover:underline"
+          >
+            Open Evidence Vault
+          </button>
+        </div>
+
+        {(dashboard.recentEvidence || []).length === 0 ? (
+          <p className="text-xs text-slate-500 dark:text-slate-400">
+            No SOS camera or audio recordings captured yet. Trigger an SOS alert to automatically record and inspect evidence here.
+          </p>
+        ) : (
+          <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
+            {(dashboard.recentEvidence || []).slice(0, 3).map((ev) => (
+              <div
+                key={ev.id}
+                onClick={() => onNavigate('evidence')}
+                className="cursor-pointer p-3.5 rounded-xl bg-slate-50 dark:bg-slate-800/50 border border-slate-200 dark:border-slate-800 hover:border-rose-500/40 transition text-xs space-y-1.5"
+              >
+                <div className="flex items-center justify-between gap-2">
+                  <span className="font-bold">
+                    {ev.mediaType === 'video_audio' ? 'Video + Audio' : 'Audio Only'}
+                  </span>
+                  <StatusBadge
+                    tone={ev.mediaType === 'video_audio' ? 'red' : 'blue'}
+                    label={`${Math.max(1, Math.round(ev.durationMs / 1000))}s`}
+                  />
+                </div>
+                <div className="text-slate-500">
+                  Trigger: {ev.detectedKeyword || ev.soundCategory || ev.triggerType || 'SOS'} •{' '}
+                  {Math.max(1, Math.round(ev.sizeBytes / 1024))} KB
+                </div>
+                <div className="text-[11px] text-slate-400">
+                  {new Date(ev.recordedAt).toLocaleString()}
+                </div>
+              </div>
+            ))}
+          </div>
+        )}
       </div>
     </div>
   );

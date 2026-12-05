@@ -12,8 +12,10 @@ import {
   Moon,
   Shield,
   ShieldAlert,
+  Square,
   Sun,
   Users,
+  Video,
   Wifi,
   WifiOff,
   X,
@@ -26,6 +28,7 @@ import { StatusBadge } from './StatusBadge';
 export type NavTab =
   | 'dashboard'
   | 'monitor'
+  | 'evidence'
   | 'contacts'
   | 'location'
   | 'analytics'
@@ -35,6 +38,7 @@ export type NavTab =
 const NAV_ITEMS: Array<{ id: NavTab; label: string; icon: React.ComponentType<{ className?: string }> }> = [
   { id: 'dashboard', label: 'Safety Dashboard', icon: LayoutDashboard },
   { id: 'monitor', label: 'Real-Time Voice AI', icon: Mic },
+  { id: 'evidence', label: 'Recorded Evidence', icon: Video },
   { id: 'contacts', label: 'Trusted Contacts', icon: Users },
   { id: 'location', label: 'Location & Map', icon: MapPin },
   { id: 'analytics', label: 'History & Analytics', icon: BarChart3 },
@@ -47,6 +51,13 @@ export const Layout: React.FC<{
   onTabChange: (tab: NavTab) => void;
   micActive: boolean;
   onStopMonitoring: () => void;
+  sosRecordingActive?: boolean;
+  sosRecordingSeconds?: number;
+  onStopSosRecording?: () => void;
+  liveLocationActive?: boolean;
+  liveLocationPings?: number;
+  liveLocationMapsUrl?: string | null;
+  onStopLiveLocation?: () => void;
   onManualSos: () => void;
   testMode: boolean;
   online: boolean;
@@ -57,6 +68,13 @@ export const Layout: React.FC<{
   onTabChange,
   micActive,
   onStopMonitoring,
+  sosRecordingActive,
+  sosRecordingSeconds = 0,
+  onStopSosRecording,
+  liveLocationActive,
+  liveLocationPings = 0,
+  liveLocationMapsUrl,
+  onStopLiveLocation,
   onManualSos,
   testMode,
   online,
@@ -166,6 +184,54 @@ export const Layout: React.FC<{
                 </div>
               ) : (
                 <StatusBadge tone="slate" label="Microphone Standby" />
+              )}
+
+              {sosRecordingActive && (
+                <div className="flex items-center gap-2">
+                  <StatusBadge
+                    tone="red"
+                    label={`REC • SOS CAM & AUDIO (${sosRecordingSeconds}s)`}
+                    pulse
+                  />
+                  {onStopSosRecording && (
+                    <button
+                      type="button"
+                      onClick={onStopSosRecording}
+                      className="inline-flex items-center gap-1 px-3 py-1 rounded-full bg-rose-600 text-white text-xs font-bold hover:bg-rose-500"
+                    >
+                      <Square className="w-3 h-3 fill-current" /> Stop & Save
+                    </button>
+                  )}
+                </div>
+              )}
+
+              {liveLocationActive && (
+                <div className="flex items-center gap-1.5">
+                  <StatusBadge
+                    tone="green"
+                    label={`LIVE GPS SHARING (${liveLocationPings} updates)`}
+                    pulse
+                  />
+                  {liveLocationMapsUrl && (
+                    <a
+                      href={liveLocationMapsUrl}
+                      target="_blank"
+                      rel="noreferrer"
+                      className="px-2.5 py-1 rounded-full bg-emerald-600 text-white text-xs font-bold hover:bg-emerald-500"
+                    >
+                      Map
+                    </a>
+                  )}
+                  {onStopLiveLocation && (
+                    <button
+                      type="button"
+                      onClick={onStopLiveLocation}
+                      className="px-2.5 py-1 rounded-full bg-slate-900 dark:bg-white text-white dark:text-slate-900 text-xs font-bold hover:opacity-90"
+                    >
+                      Stop GPS
+                    </button>
+                  )}
+                </div>
               )}
 
               {testMode ? (

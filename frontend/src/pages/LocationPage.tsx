@@ -1,16 +1,26 @@
-import { Compass, LocateFixed, MapPin } from 'lucide-react';
+import { Compass, LocateFixed, MapPin, Radio } from 'lucide-react';
 import React, { useState } from 'react';
 import { LocationMap } from '../components/LocationMap';
 import { StatusBadge } from '../components/StatusBadge';
 import { api } from '../services/api';
 import { getBrowserLocation } from '../services/locationService';
-import type { LocationRecord } from '../types';
+import type { EmergencyLocationPoint, LocationRecord } from '../types';
 
 export const LocationPage: React.FC<{
   location: LocationRecord | null;
   online: boolean;
+  liveLocationActive?: boolean;
+  liveLocationTrail?: EmergencyLocationPoint[];
+  onStopLiveLocation?: () => void;
   onLocationUpdated: (loc: LocationRecord) => void;
-}> = ({ location, online, onLocationUpdated }) => {
+}> = ({
+  location,
+  online,
+  liveLocationActive = false,
+  liveLocationTrail = [],
+  onStopLiveLocation,
+  onLocationUpdated,
+}) => {
   const [latInput, setLatInput] = useState(location ? String(location.latitude) : '28.6315');
   const [lngInput, setLngInput] = useState(location ? String(location.longitude) : '77.2167');
   const [labelInput, setLabelInput] = useState(location?.addressLabel || '');
@@ -94,6 +104,44 @@ export const LocationPage: React.FC<{
       {error && (
         <div className="p-3.5 rounded-xl bg-amber-500/15 border border-amber-500/30 text-sm text-amber-700 dark:text-amber-300">
           {error} — You can use the Manual Fallback panel below.
+        </div>
+      )}
+
+      {(liveLocationActive || liveLocationTrail.length > 0) && (
+        <div className="rounded-2xl bg-emerald-500/10 border border-emerald-500/30 p-4 space-y-2.5">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="flex items-center gap-2 text-sm font-bold text-emerald-700 dark:text-emerald-300">
+              <Radio className={`w-4 h-4 ${liveLocationActive ? 'animate-pulse text-emerald-500' : ''}`} />
+              <span>
+                {liveLocationActive
+                  ? `Active SOS Live GPS Stream (${liveLocationTrail.length} updates)`
+                  : `Latest SOS Live Location Trail (${liveLocationTrail.length} points)`}
+              </span>
+            </div>
+            {liveLocationActive && onStopLiveLocation && (
+              <button
+                type="button"
+                onClick={onStopLiveLocation}
+                className="px-3 py-1 rounded-lg bg-slate-900 dark:bg-slate-700 text-white text-xs font-semibold"
+              >
+                Stop Live GPS Share
+              </button>
+            )}
+          </div>
+          <div className="flex flex-wrap gap-2 max-h-28 overflow-y-auto">
+            {liveLocationTrail.slice(0, 8).map((pt) => (
+              <a
+                key={pt.id}
+                href={pt.mapsUrl}
+                target="_blank"
+                rel="noreferrer"
+                className="text-xs px-2.5 py-1 rounded-lg bg-white dark:bg-slate-900 border border-emerald-500/30 hover:border-rose-500 font-mono"
+              >
+                {pt.latitude.toFixed(5)}, {pt.longitude.toFixed(5)} •{' '}
+                {new Date(pt.recordedAt).toLocaleTimeString()}
+              </a>
+            ))}
+          </div>
         </div>
       )}
 

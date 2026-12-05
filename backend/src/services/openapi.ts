@@ -113,7 +113,23 @@ export const openApiSpec = {
       post: { summary: 'Cancel an active countdown as a false alarm', responses: { '200': { description: 'Alert cancelled' } } },
     },
     '/api/emergency/history': {
-      get: { summary: 'List emergency alert history and delivery records', responses: { '200': { description: 'Alerts list' } } },
+      get: { summary: 'List emergency alert history, delivery records, and recorded evidence', responses: { '200': { description: 'Alerts list' } } },
+    },
+    '/api/emergency/{alertId}/evidence': {
+      post: { summary: 'Upload camera & audio evidence recording linked to an active SOS alert', responses: { '201': { description: 'Evidence saved' } } },
+    },
+    '/api/emergency/{alertId}/location': {
+      post: { summary: 'Stream a live GPS coordinate update for an active SOS alert', responses: { '201': { description: 'Live location ping recorded' } } },
+    },
+    '/api/emergency/{alertId}/location-trail': {
+      get: { summary: 'Fetch the live GPS trail recorded during an SOS alert', responses: { '200': { description: 'Location trail list' } } },
+    },
+    '/api/emergency/evidence': {
+      get: { summary: 'List all recorded SOS video and audio evidence for the authenticated user', responses: { '200': { description: 'Evidence recordings list' } } },
+    },
+    '/api/emergency/evidence/{evidenceId}': {
+      get: { summary: 'Stream or download recorded SOS camera/audio evidence (owner authenticated)', responses: { '200': { description: 'Media stream' } } },
+      delete: { summary: 'Delete a recorded SOS camera/audio evidence clip', responses: { '200': { description: 'Deleted confirmation' } } },
     },
     '/api/contacts': {
       get: { summary: 'List trusted contacts', responses: { '200': { description: 'Trusted contacts array' } } },

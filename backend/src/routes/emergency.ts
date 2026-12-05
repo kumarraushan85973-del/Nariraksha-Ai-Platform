@@ -7,7 +7,16 @@ import {
   cancelEmergencyAlert,
   confirmEmergencyAlert,
   createEmergencyAlert,
+  getSosLocationTrail,
+  recordLiveSosLocation,
 } from '../services/emergencyService';
+import {
+  deleteEvidence,
+  getEvidenceFile,
+  getEvidenceForAlert,
+  listAllEvidenceForUser,
+  saveSosEvidence,
+} from '../services/evidenceService';
 
 const router = Router();
 
@@ -132,8 +141,10 @@ router.get('/history', requireAuth, async (req: AuthenticatedRequest, res, next)
 
     let alerts = await Promise.all(
       alertsRes.rows.map(async (a) => {
-        const deliveriesRes = await db.query('SELECT * FROM alert_deliveries WHERE alert_id = $1', [
-          a.id,
+        const [deliveriesRes, evidence, locationTrail] = await Promise.all([
+          db.query('SELECT * FROM alert_deliveries WHERE alert_id = $1', [a.id]),
+          getEvidenceForAlert(a.id),
+          getSosLocationTrail(a.id),
         ]);
         return {
           id: a.id,
@@ -151,6 +162,8 @@ router.get('/history', requireAuth, async (req: AuthenticatedRequest, res, next)
           cancellationReason: a.cancellation_reason,
           triggeredAt: a.triggered_at,
           resolvedAt: a.resolved_at,
+          evidence,
+          locationTrail,
           deliveries: deliveriesRes.rows.map((d) => ({
             id: d.id,
             contactId: d.contact_id,
@@ -179,6 +192,151 @@ router.get('/history', requireAuth, async (req: AuthenticatedRequest, res, next)
     }
 
     res.json({ alerts, total: alerts.length });
+  } catch (err) {
+    next(err);
+  }
+});
+
+const uploadEvidenceSchema = z.object({
+  mediaType: z.enum(['video_audio', 'audio_only']),
+  mimeType: z.string().min(3).max(80),
+  dataBase64: z.string().min(10).max(24_000_000),
+  durationMs: z.number().min(0).max(600_000).default(0),
+});
+
+router.post(
+  '/:alertId/evidence',
+  requireAuth,
+  validateBody(uploadEvidenceSchema),
+  async (req: AuthenticatedRequest, res, next) => {
+    try {
+      const body = req.body as z.infer<typeof uploadEvidenceSchema>;
+      const evidence = await saveSosEvidence({
+        userId: req.user!.userId,
+        alertId: String(req.params.alertId),
+        mediaType: body.mediaType,
+        mimeType: body.mimeType,
+        dataBase64: body.dataBase64,
+        durationMs: body.durationMs,
+      });
+      res.status(201).json({ evidence });
+    } catch (err) {
+      if (err instanceof Error && err.message === 'ALERT_NOT_FOUND') {
+        res.status(404).json({ error: 'Emergency alert not found', code: 'ALERT_NOT_FOUND' });
+        return;
+      }
+      if (err instanceof Error && err.message === 'ALERT_CANCELLED') {
+        res.status(409).json({
+          error: 'Cannot attach evidence to a cancelled false alarm',
+          code: 'ALERT_ALREADY_CANCELLED',
+        });
+        return;
+      }
+      next(err);
+    }
+  }
+);
+
+router.get('/evidence', requireAuth, async (req: AuthenticatedRequest, res, next) => {
+  try {
+    const items = await listAllEvidenceForUser(req.user!.userId);
+    const mediaType = typeof req.query.mediaType === 'string' ? req.query.mediaType : undefined;
+    const filtered =
+      mediaType && mediaType !== 'all'
+        ? items.filter((item) => item.mediaType === mediaType)
+        : items;
+    res.json({ evidence: filtered, total: filtered.length });
+  } catch (err) {
+    next(err);
+  }
+});
+
+router.get('/evidence/:evidenceId', requireAuth, async (req: AuthenticatedRequest, res, next) => {
+  try {
+    const file = await getEvidenceFile(req.user!.userId, String(req.params.evidenceId));
+    if (!file) {
+      res.status(404).json({ error: 'Evidence recording not found', code: 'EVIDENCE_NOT_FOUND' });
+      return;
+    }
+    res.sendFile(file.filePath, {
+      headers: {
+        'Content-Type': file.mimeType,
+        'Cache-Control': 'no-store',
+      },
+    });
+  } catch (err) {
+    next(err);
+  }
+});
+
+router.delete('/evidence/:evidenceId', requireAuth, async (req: AuthenticatedRequest, res, next) => {
+  try {
+    const deleted = await deleteEvidence(req.user!.userId, String(req.params.evidenceId));
+    if (!deleted) {
+      res.status(404).json({ error: 'Evidence recording not found', code: 'EVIDENCE_NOT_FOUND' });
+      return;
+    }
+    res.json({ deleted: true, id: req.params.evidenceId });
+  } catch (err) {
+    next(err);
+  }
+});
+
+const liveLocationSchema = z.object({
+  latitude: z.number().min(-90).max(90),
+  longitude: z.number().min(-180).max(180),
+  accuracy: z.number().min(0).max(100000).nullable().optional(),
+  source: z.enum(['browser_gps', 'manual_fallback', 'demo_preset']).default('browser_gps'),
+});
+
+router.post(
+  '/:alertId/location',
+  requireAuth,
+  validateBody(liveLocationSchema),
+  async (req: AuthenticatedRequest, res, next) => {
+    try {
+      const body = req.body as z.infer<typeof liveLocationSchema>;
+      const result = await recordLiveSosLocation({
+        userId: req.user!.userId,
+        alertId: String(req.params.alertId),
+        latitude: body.latitude,
+        longitude: body.longitude,
+        accuracy: body.accuracy,
+        source: body.source,
+      });
+
+      if ('error' in result) {
+        if (result.error === 'ALERT_NOT_FOUND') {
+          res.status(404).json({ error: 'Emergency alert not found', code: 'ALERT_NOT_FOUND' });
+          return;
+        }
+        res.status(409).json({
+          error: 'Cannot share live location for a cancelled false alarm',
+          code: 'ALERT_ALREADY_CANCELLED',
+        });
+        return;
+      }
+
+      res.status(201).json({ point: result.point });
+    } catch (err) {
+      next(err);
+    }
+  }
+);
+
+router.get('/:alertId/location-trail', requireAuth, async (req: AuthenticatedRequest, res, next) => {
+  try {
+    const db = getDb();
+    const alertRes = await db.query(
+      'SELECT id FROM emergency_alerts WHERE id = $1 AND user_id = $2',
+      [req.params.alertId, req.user!.userId]
+    );
+    if (alertRes.rows.length === 0) {
+      res.status(404).json({ error: 'Emergency alert not found', code: 'ALERT_NOT_FOUND' });
+      return;
+    }
+    const trail = await getSosLocationTrail(String(req.params.alertId));
+    res.json({ trail });
   } catch (err) {
     next(err);
   }
