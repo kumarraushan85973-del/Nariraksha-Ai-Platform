@@ -1,4 +1,4 @@
-import { Search } from 'lucide-react';
+import { Film, Mic, Play, Search } from 'lucide-react';
 import React, { useMemo, useState } from 'react';
 import {
   Bar,
@@ -13,9 +13,69 @@ import {
   YAxis,
 } from 'recharts';
 import { StatusBadge } from '../components/StatusBadge';
-import type { DashboardPayload } from '../types';
+import { api } from '../services/api';
+import type { DashboardPayload, EmergencyEvidence } from '../types';
 
 const COLORS = ['#e11d48', '#f59e0b', '#6366f1', '#10b981', '#64748b'];
+
+const EvidenceClipCard: React.FC<{ item: EmergencyEvidence }> = ({ item }) => {
+  const [blobUrl, setBlobUrl] = useState<string | null>(null);
+  const [loading, setLoading] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+
+  const loadClip = async () => {
+    setLoading(true);
+    setError(null);
+    try {
+      const url = await api.fetchEvidenceBlobUrl(item.id);
+      setBlobUrl(url);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Unable to load clip');
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  return (
+    <div className="p-2.5 rounded-lg bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 space-y-2">
+      <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
+        <span className="inline-flex items-center gap-1.5 font-semibold">
+          {item.mediaType === 'video_audio' ? (
+            <Film className="w-3.5 h-3.5 text-rose-500" />
+          ) : (
+            <Mic className="w-3.5 h-3.5 text-indigo-500" />
+          )}
+          {item.mediaType === 'video_audio' ? 'SOS Camera + Audio Clip' : 'SOS Audio Clip'} (
+          {Math.max(1, Math.round(item.durationMs / 1000))}s • {Math.round(item.sizeBytes / 1024)} KB)
+        </span>
+        {!blobUrl && (
+          <button
+            type="button"
+            disabled={loading}
+            onClick={loadClip}
+            className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-rose-600 text-white text-[11px] font-semibold hover:bg-rose-500 disabled:opacity-50"
+          >
+            <Play className="w-3 h-3" /> {loading ? 'Loading...' : 'Play Evidence'}
+          </button>
+        )}
+      </div>
+      {error && <p className="text-[11px] text-rose-500">{error}</p>}
+      {blobUrl &&
+        (item.mediaType === 'video_audio' ? (
+          <video
+            controls
+            autoPlay
+            playsInline
+            preload="metadata"
+            src={blobUrl}
+            className="w-full max-h-56 rounded-lg bg-black"
+          />
+        ) : (
+          <audio controls autoPlay src={blobUrl} className="w-full" />
+        ))}
+    </div>
+  );
+};
 
 export const HistoryAnalyticsPage: React.FC<{
   dashboard: DashboardPayload;
@@ -229,6 +289,34 @@ export const HistoryAnalyticsPage: React.FC<{
                       {d.contactName} ({d.channel}): <strong>{d.status}</strong>
                     </span>
                   ))}
+                </div>
+              )}
+              {a.evidence && a.evidence.length > 0 && (
+                <div className="space-y-2 pt-2">
+                  {a.evidence.map((ev) => (
+                    <EvidenceClipCard key={ev.id} item={ev} />
+                  ))}
+                </div>
+              )}
+              {a.locationTrail && a.locationTrail.length > 0 && (
+                <div className="pt-2 space-y-1">
+                  <div className="text-[11px] font-semibold text-emerald-600 dark:text-emerald-400">
+                    Live SOS Location Trail ({a.locationTrail.length} GPS updates)
+                  </div>
+                  <div className="flex flex-wrap gap-1.5">
+                    {a.locationTrail.slice(0, 6).map((pt) => (
+                      <a
+                        key={pt.id}
+                        href={pt.mapsUrl}
+                        target="_blank"
+                        rel="noreferrer"
+                        className="text-[11px] font-mono px-2 py-0.5 rounded bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 hover:border-emerald-500"
+                      >
+                        {pt.latitude.toFixed(4)}, {pt.longitude.toFixed(4)} (
+                        {new Date(pt.recordedAt).toLocaleTimeString()})
+                      </a>
+                    ))}
+                  </div>
                 </div>
               )}
             </div>

@@ -23,6 +23,8 @@ export interface UserSettings {
   countdownSeconds: number;
   activeAiProvider: AiProviderId;
   consentCloudAudio: boolean;
+  autoRecordSosEvidence: boolean;
+  autoShareLiveLocation: boolean;
   testMode: boolean;
   preferredLanguage: 'en' | 'hi' | 'bilingual';
 }
@@ -71,6 +73,32 @@ export interface AlertDelivery {
   attemptedAt: string;
 }
 
+export interface EmergencyEvidence {
+  id: string;
+  alertId: string;
+  mediaType: 'video_audio' | 'audio_only';
+  mimeType: string;
+  sizeBytes: number;
+  durationMs: number;
+  recordedAt: string;
+  triggerType?: string | null;
+  detectedKeyword?: string | null;
+  soundCategory?: string | null;
+  alertStatus?: string | null;
+  mapsUrl?: string | null;
+}
+
+export interface EmergencyLocationPoint {
+  id: string;
+  alertId: string;
+  latitude: number;
+  longitude: number;
+  accuracy: number | null;
+  mapsUrl: string;
+  source: string;
+  recordedAt: string;
+}
+
 export interface EmergencyAlert {
   id: string;
   triggerType: 'voice_ai' | 'manual_sos' | 'test_simulation';
@@ -92,6 +120,8 @@ export interface EmergencyAlert {
   triggeredAt: string;
   resolvedAt?: string | null;
   deliveries?: AlertDelivery[];
+  evidence?: EmergencyEvidence[];
+  locationTrail?: EmergencyLocationPoint[];
 }
 
 export interface DetectionEvent {
@@ -157,6 +187,7 @@ export interface DashboardPayload {
   latestLocation: LocationRecord | null;
   trustedContacts: TrustedContact[];
   recentAlerts: EmergencyAlert[];
+  recentEvidence: EmergencyEvidence[];
   recentDetections: DetectionEvent[];
   analytics: {
     totalDetections: number;

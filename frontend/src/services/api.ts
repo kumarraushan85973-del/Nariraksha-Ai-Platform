@@ -4,6 +4,8 @@ import type {
   DashboardPayload,
   DetectionEvent,
   EmergencyAlert,
+  EmergencyEvidence,
+  EmergencyLocationPoint,
   LocationRecord,
   NotificationChannel,
   TrustedContact,
@@ -133,6 +135,61 @@ export const api = {
     if (params?.status) query.set('status', params.status);
     if (params?.q) query.set('q', params.q);
     return request<{ alerts: EmergencyAlert[] }>(`/api/emergency/history?${query.toString()}`);
+  },
+
+  uploadSosEvidence: (
+    alertId: string,
+    payload: {
+      mediaType: 'video_audio' | 'audio_only';
+      mimeType: string;
+      dataBase64: string;
+      durationMs: number;
+    }
+  ) =>
+    request<{ evidence: EmergencyEvidence }>(`/api/emergency/${alertId}/evidence`, {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+
+  getSosLocationTrail: (alertId: string) =>
+    request<{ trail: EmergencyLocationPoint[] }>(`/api/emergency/${alertId}/location-trail`),
+
+  pushLiveSosLocation: (
+    alertId: string,
+    payload: {
+      latitude: number;
+      longitude: number;
+      accuracy?: number | null;
+      source?: 'browser_gps' | 'manual_fallback' | 'demo_preset';
+    }
+  ) =>
+    request<{ point: EmergencyLocationPoint }>(`/api/emergency/${alertId}/location`, {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+
+  getAllEvidence: (mediaType?: string) => {
+    const query = mediaType && mediaType !== 'all' ? `?mediaType=${encodeURIComponent(mediaType)}` : '';
+    return request<{ evidence: EmergencyEvidence[]; total: number }>(`/api/emergency/evidence${query}`);
+  },
+
+  deleteEvidence: (evidenceId: string) =>
+    request<{ deleted: boolean; id: string }>(`/api/emergency/evidence/${evidenceId}`, {
+      method: 'DELETE',
+    }),
+
+  fetchEvidenceBlobUrl: async (evidenceId: string): Promise<string> => {
+    const token = getToken();
+    const res = await fetch(`${API_BASE}/api/emergency/evidence/${evidenceId}`, {
+      headers: token ? { Authorization: `Bearer ${token}` } : {},
+    });
+    if (!res.ok) {
+      throw new Error(`Unable to load evidence recording (HTTP ${res.status})`);
+    }
+    const contentType = res.headers.get('Content-Type') || 'video/webm';
+    const buffer = await res.arrayBuffer();
+    const blob = new Blob([buffer], { type: contentType });
+    return URL.createObjectURL(blob);
   },
 
   getContacts: () => request<{ contacts: TrustedContact[] }>('/api/contacts'),

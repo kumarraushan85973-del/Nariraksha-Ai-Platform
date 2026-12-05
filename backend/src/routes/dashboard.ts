@@ -5,7 +5,8 @@ import { getDb } from '../db';
 import { type AuthenticatedRequest, requireAuth } from '../middleware/auth';
 import { validateBody } from '../middleware/validate';
 import { aiOrchestrator } from '../services/ai/aiOrchestrator';
-import { getLatestLocation, getUserSettings } from '../services/emergencyService';
+import { getLatestLocation, getSosLocationTrail, getUserSettings } from '../services/emergencyService';
+import { getEvidenceForAlert, listAllEvidenceForUser } from '../services/evidenceService';
 import { notificationService } from '../services/notifications/notificationService';
 
 const router = Router();
@@ -16,6 +17,8 @@ const settingsUpdateSchema = z.object({
   countdownSeconds: z.number().int().min(5).max(30).optional(),
   activeAiProvider: z.enum(['local_fallback', 'gemini', 'openai', 'custom_http']).optional(),
   consentCloudAudio: z.boolean().optional(),
+  autoRecordSosEvidence: z.boolean().optional(),
+  autoShareLiveLocation: z.boolean().optional(),
   testMode: z.boolean().optional(),
   preferredLanguage: z.enum(['en', 'hi', 'bilingual']).optional(),
 });
@@ -35,6 +38,7 @@ router.get('/dashboard', requireAuth, async (req: AuthenticatedRequest, res, nex
       statsEventsRes,
       statsAlertsRes,
       aiHealth,
+      recentEvidence,
     ] = await Promise.all([
       getUserSettings(userId),
       getLatestLocation(userId),
@@ -58,6 +62,7 @@ router.get('/dashboard', requireAuth, async (req: AuthenticatedRequest, res, nex
         [userId]
       ),
       aiOrchestrator.getAllHealth(),
+      listAllEvidenceForUser(userId),
     ]);
 
     const alertStatusCounts: Record<string, number> = {};
@@ -84,7 +89,11 @@ router.get('/dashboard', requireAuth, async (req: AuthenticatedRequest, res, nex
 
     const recentAlerts = await Promise.all(
       recentAlertsRes.rows.map(async (a) => {
-        const deliv = await db.query('SELECT * FROM alert_deliveries WHERE alert_id = $1', [a.id]);
+        const [deliv, evidence, locationTrail] = await Promise.all([
+          db.query('SELECT * FROM alert_deliveries WHERE alert_id = $1', [a.id]),
+          getEvidenceForAlert(String(a.id)),
+          getSosLocationTrail(String(a.id)),
+        ]);
         return {
           id: a.id,
           triggerType: a.trigger_type,
@@ -100,6 +109,8 @@ router.get('/dashboard', requireAuth, async (req: AuthenticatedRequest, res, nex
           cancellationReason: a.cancellation_reason,
           triggeredAt: a.triggered_at,
           resolvedAt: a.resolved_at,
+          evidence,
+          locationTrail,
           deliveries: deliv.rows.map((d) => ({
             id: d.id,
             contactName: d.contact_name,
@@ -139,6 +150,7 @@ router.get('/dashboard', requireAuth, async (req: AuthenticatedRequest, res, nex
       latestLocation,
       trustedContacts: contacts,
       recentAlerts,
+      recentEvidence,
       recentDetections: recentDetectionsRes.rows.map((d) => ({
         id: d.id,
         transcript: d.transcript,
@@ -220,6 +232,8 @@ router.put('/settings', requireAuth, validateBody(settingsUpdateSchema), async (
       countdownSeconds: updates.countdownSeconds ?? current.countdownSeconds,
       activeAiProvider: updates.activeAiProvider ?? current.activeAiProvider,
       consentCloudAudio: updates.consentCloudAudio ?? current.consentCloudAudio,
+      autoRecordSosEvidence: updates.autoRecordSosEvidence ?? current.autoRecordSosEvidence,
+      autoShareLiveLocation: updates.autoShareLiveLocation ?? current.autoShareLiveLocation,
       testMode: updates.testMode ?? current.testMode,
       preferredLanguage: updates.preferredLanguage ?? current.preferredLanguage,
     };
@@ -228,15 +242,17 @@ router.put('/settings', requireAuth, validateBody(settingsUpdateSchema), async (
     await db.query(
       `UPDATE user_settings
        SET custom_keywords_json = $1, confidence_threshold = $2, countdown_seconds = $3,
-           active_ai_provider = $4, consent_cloud_audio = $5, test_mode = $6,
-           preferred_language = $7, updated_at = $8
-       WHERE user_id = $9`,
+           active_ai_provider = $4, consent_cloud_audio = $5, auto_record_sos_evidence = $6,
+           auto_share_live_location = $7, test_mode = $8, preferred_language = $9, updated_at = $10
+       WHERE user_id = $11`,
       [
         JSON.stringify(nextSettings.customKeywords),
         nextSettings.confidenceThreshold,
         nextSettings.countdownSeconds,
         nextSettings.activeAiProvider,
         nextSettings.consentCloudAudio,
+        nextSettings.autoRecordSosEvidence,
+        nextSettings.autoShareLiveLocation,
         nextSettings.testMode,
         nextSettings.preferredLanguage,
         new Date().toISOString(),

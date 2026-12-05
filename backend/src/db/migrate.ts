@@ -12,18 +12,27 @@ export async function runMigrations(db: DbAdapter = getDb()): Promise<void> {
     .sort();
 
   for (const file of files) {
+    let alreadyApplied = false;
+    try {
+      const existing = await db.query<{ version: string }>(
+        'SELECT version FROM schema_migrations WHERE version = $1',
+        [file]
+      );
+      alreadyApplied = existing.rows.length > 0;
+    } catch {
+      alreadyApplied = false;
+    }
+
+    if (alreadyApplied) {
+      continue;
+    }
+
     const fullPath = path.join(migrationDir, file);
     const sql = fs.readFileSync(fullPath, 'utf-8');
     await db.exec(sql);
 
-    const existing = await db.query<{ version: string }>(
-      'SELECT version FROM schema_migrations WHERE version = $1',
-      [file]
-    );
-    if (existing.rows.length === 0) {
-      await db.query('INSERT INTO schema_migrations (version) VALUES ($1)', [file]);
-      logger.info('migration', `Applied migration ${file}`, { client: db.client });
-    }
+    await db.query('INSERT INTO schema_migrations (version) VALUES ($1)', [file]);
+    logger.info('migration', `Applied migration ${file}`, { client: db.client });
   }
 }
 
