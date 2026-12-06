@@ -1,5 +1,6 @@
 import { Router } from 'express';
 import { env } from '../config/env';
+import { logger } from '../config/logger';
 import { getDb } from '../db';
 import { getMigrationStatus } from '../db/migrate';
 import { aiOrchestrator } from '../services/ai/aiOrchestrator';
@@ -18,7 +19,11 @@ router.get('/', async (_req, res) => {
     appliedMigrations = migStatus.appliedVersions;
     pendingMigrations = migStatus.pendingVersions;
     dbHealthy = true;
-  } catch {
+  } catch (err) {
+    logger.error('health', 'Database health check failed', {
+      client: db.client,
+      message: err instanceof Error ? err.message : String(err),
+    });
     dbHealthy = false;
   }
 

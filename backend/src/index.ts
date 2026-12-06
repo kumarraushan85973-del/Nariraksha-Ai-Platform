@@ -1,6 +1,6 @@
 import http from 'node:http';
 import { createApp } from './app';
-import { env, validateSecurityConfig } from './config/env';
+import { env, redactDatabaseUrl, validateSecurityConfig } from './config/env';
 import { logger } from './config/logger';
 import { getDb } from './db';
 import { getMigrationStatus, runMigrations } from './db/migrate';
@@ -13,6 +13,7 @@ async function bootstrap() {
     logger.warn('security', warning);
   }
   const db = getDb();
+  await db.query('SELECT 1 as ok');
   await runMigrations(db);
   await seedDemoData(db);
   const migrationStatus = await getMigrationStatus(db);
@@ -42,8 +43,14 @@ async function bootstrap() {
 }
 
 bootstrap().catch((err) => {
+  const rawMessage = err instanceof Error ? err.message : String(err);
+  const safeMessage = rawMessage.replace(
+    /postgres(?:ql)?:\/\/[^\s'"]+/gi,
+    (match) => redactDatabaseUrl(match)
+  );
   logger.error('server', 'Failed to bootstrap backend', {
-    error: err instanceof Error ? err.message : String(err),
+    error: safeMessage,
+    dbClient: env.dbClient,
   });
   process.exit(1);
 });

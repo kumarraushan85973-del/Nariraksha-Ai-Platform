@@ -1,4 +1,5 @@
-import { Pool } from 'pg';
+import { Pool, type PoolConfig } from 'pg';
+import { env, redactDatabaseUrl } from '../config/env';
 import { logger } from '../config/logger';
 import type { DbAdapter, DbQueryExecutor, DbQueryResult } from './types';
 
@@ -14,12 +15,52 @@ function logPostgresError(operation: string, sql: string, err: unknown): void {
   });
 }
 
+function resolveSslConfig(connectionString: string): PoolConfig['ssl'] {
+  if (env.databaseSsl === 'false') {
+    return false;
+  }
+  if (env.databaseSsl === 'true') {
+    return { rejectUnauthorized: env.databaseSslRejectUnauthorized };
+  }
+
+  try {
+    const parsed = new URL(connectionString);
+    const host = parsed.hostname.toLowerCase();
+    const sslMode = (parsed.searchParams.get('sslmode') || '').toLowerCase();
+    const isLocalHost = host === 'localhost' || host === '127.0.0.1' || host === '::1';
+
+    if (sslMode === 'disable') return false;
+    if (isLocalHost && !sslMode) return false;
+    if (sslMode || !isLocalHost) {
+      return { rejectUnauthorized: env.databaseSslRejectUnauthorized };
+    }
+  } catch {
+    return { rejectUnauthorized: env.databaseSslRejectUnauthorized };
+  }
+  return false;
+}
+
 export class PostgresAdapter implements DbAdapter {
   public readonly client = 'postgres' as const;
   private pool: Pool;
 
   constructor(connectionString: string) {
-    this.pool = new Pool({ connectionString });
+    const ssl = resolveSslConfig(connectionString);
+    this.pool = new Pool({
+      connectionString,
+      ssl,
+      max: 10,
+      idleTimeoutMillis: 30000,
+      connectionTimeoutMillis: 10000,
+    });
+
+    this.pool.on('error', (err) => {
+      logger.error('db.postgres', 'Unexpected PostgreSQL pool error', {
+        code: (err as { code?: string }).code,
+        message: err.message,
+        url: redactDatabaseUrl(connectionString),
+      });
+    });
   }
 
   async query<T = Record<string, unknown>>(sql: string, params: unknown[] = []): Promise<DbQueryResult<T>> {
