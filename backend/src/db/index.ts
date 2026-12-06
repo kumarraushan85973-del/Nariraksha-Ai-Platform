@@ -1,4 +1,4 @@
-import { env } from '../config/env';
+import { env, isPostgresUrl, redactDatabaseUrl } from '../config/env';
 import { logger } from '../config/logger';
 import { PostgresAdapter } from './postgresAdapter';
 import { SqliteAdapter } from './sqliteAdapter';
@@ -7,13 +7,22 @@ import type { DbAdapter } from './types';
 let dbInstance: DbAdapter | null = null;
 
 export function createDbAdapter(): DbAdapter {
-  const usePostgres =
-    env.dbClient === 'postgres' &&
-    Boolean(env.databaseUrl) &&
-    (env.databaseUrl.startsWith('postgres://') || env.databaseUrl.startsWith('postgresql://'));
+  const explicitClient = process.env.DB_CLIENT?.trim().toLowerCase();
+  const wantsPostgres =
+    explicitClient === 'postgres' ||
+    explicitClient === 'postgresql' ||
+    (!explicitClient && isPostgresUrl(env.databaseUrl)) ||
+    env.dbClient === 'postgres';
 
-  if (usePostgres) {
-    logger.info('db', 'Initializing PostgreSQL database adapter');
+  if (wantsPostgres) {
+    if (!isPostgresUrl(env.databaseUrl)) {
+      throw new Error(
+        'DATABASE_CONFIG_ERROR: PostgreSQL selected (DB_CLIENT=postgres), but DATABASE_URL is missing or invalid.'
+      );
+    }
+    logger.info('db', 'Initializing PostgreSQL database adapter', {
+      url: redactDatabaseUrl(env.databaseUrl),
+    });
     return new PostgresAdapter(env.databaseUrl);
   }
 

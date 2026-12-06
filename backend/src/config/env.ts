@@ -13,6 +13,36 @@ function parseCorsOrigins(raw: string | undefined): string[] {
     .filter(Boolean);
 }
 
+export function isPostgresUrl(rawUrl: string | undefined | null): boolean {
+  if (!rawUrl || typeof rawUrl !== 'string') return false;
+  const trimmed = rawUrl.trim();
+  return trimmed.startsWith('postgres://') || trimmed.startsWith('postgresql://');
+}
+
+export function redactDatabaseUrl(rawUrl: string | undefined | null): string {
+  if (!rawUrl) return '';
+  try {
+    const parsed = new URL(rawUrl);
+    if (parsed.password) {
+      parsed.password = '***';
+    }
+    if (parsed.username) {
+      parsed.username = '***';
+    }
+    return parsed.toString();
+  } catch {
+    return '[redacted-database-url]';
+  }
+}
+
+function resolveDbClient(): 'sqlite' | 'postgres' {
+  const explicit = process.env.DB_CLIENT?.trim().toLowerCase();
+  if (explicit === 'postgres' || explicit === 'postgresql') return 'postgres';
+  if (explicit === 'sqlite') return 'sqlite';
+  if (isPostgresUrl(process.env.DATABASE_URL)) return 'postgres';
+  return 'sqlite';
+}
+
 export const env = {
   port: Number(process.env.PORT || 5000),
   nodeEnv: process.env.NODE_ENV || 'development',
@@ -26,8 +56,10 @@ export const env = {
   rateLimitWindowMs: Number(process.env.RATE_LIMIT_WINDOW_MS || 60000),
   rateLimitMaxRequests: Number(process.env.RATE_LIMIT_MAX_REQUESTS || 200),
 
-  dbClient: (process.env.DB_CLIENT || 'sqlite').toLowerCase() as 'sqlite' | 'postgres',
+  dbClient: resolveDbClient(),
   databaseUrl: process.env.DATABASE_URL || '',
+  databaseSsl: (process.env.DATABASE_SSL || 'auto').toLowerCase() as 'auto' | 'true' | 'false',
+  databaseSslRejectUnauthorized: process.env.DATABASE_SSL_REJECT_UNAUTHORIZED !== 'false',
   sqlitePath: process.env.SQLITE_PATH || path.resolve(process.cwd(), 'data', 'nariraksha.db'),
 
   prototypeTestMode: process.env.PROTOTYPE_TEST_MODE !== 'false',
@@ -117,6 +149,18 @@ export function validateSecurityConfig(): { warnings: string[] } {
       throw new Error(`SECURITY_CONFIG_ERROR: ${msg}`);
     }
     warnings.push(msg);
+  }
+
+  if (env.dbClient === 'postgres' && !isPostgresUrl(env.databaseUrl)) {
+    throw new Error(
+      'DATABASE_CONFIG_ERROR: DB_CLIENT=postgres requires a valid postgres:// or postgresql:// DATABASE_URL.'
+    );
+  }
+
+  if (env.nodeEnv === 'production' && env.dbClient === 'sqlite') {
+    warnings.push(
+      'Running SQLite in NODE_ENV=production. Configure DATABASE_URL for persistent external PostgreSQL storage.'
+    );
   }
 
   return { warnings };

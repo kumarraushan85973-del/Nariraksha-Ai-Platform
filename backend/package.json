@@ -9,6 +9,8 @@
     "start": "node dist/index.js",
     "migrate": "tsx src/db/migrate.ts",
     "seed": "tsx src/db/seed.ts",
+    "db:backup": "tsx src/db/backupSqlite.ts",
+    "db:migrate-to-postgres": "tsx src/db/migrateSqliteToPostgres.ts",
     "test": "tsx --test src/__tests__/*.test.ts"
   },
   "dependencies": {

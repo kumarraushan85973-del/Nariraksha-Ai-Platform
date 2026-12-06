@@ -9,6 +9,7 @@ backend/.env.*
 frontend/.env
 frontend/.env.*
 backend/data/
+backend/backups/
 *.db
 *.db-wal
 *.db-shm

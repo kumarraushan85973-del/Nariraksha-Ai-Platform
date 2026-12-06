@@ -1,31 +1,52 @@
-# NariRaksha AI — Deployment Guide
+# NariRaksha AI — Deployment, Database Migration & Backup Guide
 
-## 1. Environment Preparation
-1. Set `NODE_ENV=production`.
-2. Generate a strong random `JWT_SECRET` (at least 32 characters).
-3. Configure `FRONTEND_ORIGIN` to match your HTTPS frontend domain (required for browser `getUserMedia` and `navigator.geolocation` in production).
-4. Provision PostgreSQL and set:
-   ```env
-   DB_CLIENT=postgres
-   DATABASE_URL=postgresql://user:password@db-host:5432/nariraksha
+## 1. Environment Preparation (Render Free + External PostgreSQL)
+Render Free web services use an **ephemeral container filesystem**, and Render Free PostgreSQL instances expire after 30 days. For persistent production storage without data loss:
+
+1. Provision an external managed PostgreSQL database (recommended: **Neon** Serverless Postgres or **Supabase** Postgres):
+   - **Neon Free Tier Limitations:** 0.5 GB storage per project, 100 compute-hours/month, auto-suspends after 5 minutes of inactivity (brief cold-start wakeup), and point-in-time restore history is limited to a short window (6–24 hours on Free). Schedule periodic `pg_dump` exports for long-term backups.
+   - **Supabase Free Tier Limitations:** 500 MB database storage, pauses after 7 days of inactivity, and **no automated daily backups** on the Free plan. Schedule periodic `pg_dump` exports.
+2. In Render Dashboard -> **Environment**:
+   - `NODE_ENV=production`
+   - `SERVE_FRONTEND=true`
+   - `DB_CLIENT=postgres`
+   - `DATABASE_URL=postgresql://<user>:<password>@<host>/<db>?sslmode=require`
+   - `DATABASE_SSL=auto`
+   - `JWT_SECRET=<random-32+-char-secret>`
+   - `FRONTEND_ORIGIN=https://<your-app>.onrender.com`
+   - `PUBLIC_BASE_URL=https://<your-app>.onrender.com`
+   - `PROTOTYPE_TEST_MODE=false` (set `true` only for dry-run sandbox testing)
+
+## 2. Backup & SQLite-to-PostgreSQL Migration
+Never reset or delete an existing SQLite database before backing up and verifying row counts.
+
+1. **Create & verify a read-only SQLite backup + JSON export:**
+   ```bash
+   npm --prefix backend run db:backup
    ```
-5. Run database migrations:
+   Outputs a verified `VACUUM INTO` snapshot (`nariraksha-backup.db`), JSON export (`nariraksha-export.json`), and SHA-256 `manifest.json` under `backend/backups/`.
+
+2. **Migrate SQLite data safely into PostgreSQL:**
+   ```bash
+   DATABASE_URL="postgresql://..." npm --prefix backend run db:migrate-to-postgres
+   ```
+   This script automatically creates and verifies a backup first, runs `backend/migrations/postgres/001..006`, inserts rows in strict parent-before-child order inside a single transaction (`ON CONFLICT DO NOTHING`), and verifies post-migration row counts.
+
+3. **Run schema migrations standalone (PostgreSQL or SQLite):**
    ```bash
    npm --prefix backend run migrate
    ```
 
-## 2. Enabling Live Cloud Providers (Optional)
-- **Google Gemini**: Set `GEMINI_API_KEY` and `ACTIVE_AI_PROVIDER=gemini`.
-- **OpenAI**: Set `OPENAI_API_KEY` and `ACTIVE_AI_PROVIDER=openai`.
-- **Twilio SMS**: Set `TWILIO_ACCOUNT_SID`, `TWILIO_AUTH_TOKEN`, `TWILIO_FROM_NUMBER`.
+## 3. Enabling Live Notification & AI Providers (Optional)
 - **Resend Email**: Set `RESEND_API_KEY`, `EMAIL_FROM`.
+- **Google Gemini / OpenAI**: Set `GEMINI_API_KEY` or `OPENAI_API_KEY` and `ACTIVE_AI_PROVIDER`.
+- **Twilio / MSG91 SMS**: Set `TWILIO_ACCOUNT_SID`, `TWILIO_AUTH_TOKEN`, `TWILIO_FROM_NUMBER` or `MSG91_*`.
 - **WhatsApp Business Cloud API**: Set `WHATSAPP_ACCESS_TOKEN`, `WHATSAPP_PHONE_NUMBER_ID`.
-- Set `PROTOTYPE_TEST_MODE=false` only after verifying test contacts and provider credentials.
 
-## 3. Build & Start Production Services
+## 4. Build & Start Production Services
 ```bash
 npm run install:all
 npm run build
 npm --prefix backend start
 ```
-Serve `frontend/dist` behind Nginx, Caddy, Vercel, or Netlify, proxying `/api` and `/socket.io` (with WebSocket upgrade headers) to the Node.js backend on port `5000`.
+`npm --prefix backend start` executes pending migrations atomically, ensures the baseline demo seed exists without overwriting existing records, and serves the API + built React frontend (`frontend/dist`) when `SERVE_FRONTEND=true`.

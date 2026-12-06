@@ -30,8 +30,8 @@ function mapContactRow(row: Record<string, unknown>) {
     preferredMethod: String(row.preferred_method) as NotificationChannel,
     isTestContact: Boolean(row.is_test_contact),
     shareLiveGps: row.share_live_gps === undefined ? true : Boolean(row.share_live_gps),
-    createdAt: String(row.created_at),
-    updatedAt: String(row.updated_at),
+    createdAt: row.created_at instanceof Date ? row.created_at.toISOString() : String(row.created_at),
+    updatedAt: row.updated_at instanceof Date ? row.updated_at.toISOString() : String(row.updated_at),
   };
 }
 
