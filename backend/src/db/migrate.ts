@@ -4,36 +4,82 @@ import { logger } from '../config/logger';
 import { getDb } from './index';
 import type { DbAdapter } from './types';
 
-export async function runMigrations(db: DbAdapter = getDb()): Promise<void> {
-  const migrationDir = path.resolve(__dirname, '..', '..', 'migrations', db.client);
+function listMigrationFiles(client: DbAdapter['client']): { dir: string; files: string[] } {
+  const dir = path.resolve(__dirname, '..', '..', 'migrations', client);
   const files = fs
-    .readdirSync(migrationDir)
+    .readdirSync(dir)
     .filter((f) => f.endsWith('.sql'))
     .sort();
+  return { dir, files };
+}
+
+async function getAppliedMigrationSet(db: DbAdapter): Promise<Set<string>> {
+  const existsQuery =
+    db.client === 'sqlite'
+      ? "SELECT name AS table_name FROM sqlite_master WHERE type = 'table' AND name = 'schema_migrations'"
+      : "SELECT to_regclass('public.schema_migrations') AS table_name";
+  const tableCheck = await db.query<{ table_name: string | null }>(existsQuery);
+  const tableExists = Boolean(tableCheck.rows[0]?.table_name);
+  if (!tableExists) {
+    return new Set<string>();
+  }
+
+  const applied = await db.query<{ version: string }>(
+    'SELECT version FROM schema_migrations ORDER BY version ASC'
+  );
+  return new Set(applied.rows.map((row) => row.version));
+}
+
+export async function getMigrationStatus(db: DbAdapter = getDb()): Promise<{
+  totalAvailable: number;
+  appliedVersions: string[];
+  pendingVersions: string[];
+}> {
+  const { files } = listMigrationFiles(db.client);
+  const appliedSet = await getAppliedMigrationSet(db);
+  return {
+    totalAvailable: files.length,
+    appliedVersions: files.filter((f) => appliedSet.has(f)),
+    pendingVersions: files.filter((f) => !appliedSet.has(f)),
+  };
+}
+
+export async function runMigrations(db: DbAdapter = getDb()): Promise<void> {
+  const { dir: migrationDir, files } = listMigrationFiles(db.client);
+  const appliedSet = await getAppliedMigrationSet(db);
+  const newlyApplied: string[] = [];
 
   for (const file of files) {
-    let alreadyApplied = false;
-    try {
-      const existing = await db.query<{ version: string }>(
-        'SELECT version FROM schema_migrations WHERE version = $1',
-        [file]
-      );
-      alreadyApplied = existing.rows.length > 0;
-    } catch {
-      alreadyApplied = false;
-    }
-
-    if (alreadyApplied) {
+    if (appliedSet.has(file)) {
       continue;
     }
 
     const fullPath = path.join(migrationDir, file);
     const sql = fs.readFileSync(fullPath, 'utf-8');
-    await db.exec(sql);
 
-    await db.query('INSERT INTO schema_migrations (version) VALUES ($1)', [file]);
+    await db.transaction(async (tx) => {
+      await tx.exec(sql);
+      await tx.query('INSERT INTO schema_migrations (version) VALUES ($1)', [file]);
+    });
+
+    newlyApplied.push(file);
     logger.info('migration', `Applied migration ${file}`, { client: db.client });
   }
+
+  if (db.client === 'sqlite') {
+    const fkCheck = await db.query<{ foreign_keys: number }>('PRAGMA foreign_keys');
+    const fkEnabled = Number(fkCheck.rows[0]?.foreign_keys) === 1;
+    if (!fkEnabled) {
+      throw new Error('SQLite PRAGMA foreign_keys is disabled; foreign key enforcement is required.');
+    }
+  }
+
+  logger.info('migration', 'Database migration check complete', {
+    client: db.client,
+    totalMigrations: files.length,
+    newlyAppliedCount: newlyApplied.length,
+    newlyApplied,
+  });
 }
 
 if (require.main === module) {

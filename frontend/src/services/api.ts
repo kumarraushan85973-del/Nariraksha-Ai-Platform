@@ -23,6 +23,23 @@ import type {
 
 const API_BASE = import.meta.env.VITE_API_URL || '';
 
+export class ApiError extends Error {
+  public readonly status: number;
+  public readonly code?: string;
+
+  constructor(message: string, status: number, code?: string) {
+    super(message);
+    this.status = status;
+    this.code = code;
+  }
+}
+
+let unauthorizedHandler: ((code?: string) => void) | null = null;
+
+export function setUnauthorizedHandler(handler: ((code?: string) => void) | null): void {
+  unauthorizedHandler = handler;
+}
+
 function getToken(): string | null {
   return localStorage.getItem('nariraksha_token');
 }
@@ -44,7 +61,16 @@ async function request<T>(path: string, options: RequestInit = {}): Promise<T> {
 
   const data = await res.json().catch(() => ({}));
   if (!res.ok) {
-    throw new Error(data.error || `Request failed with HTTP ${res.status}`);
+    const code = typeof data.code === 'string' ? data.code : undefined;
+    if (
+      res.status === 401 &&
+      path !== '/api/auth/login' &&
+      path !== '/api/auth/register' &&
+      unauthorizedHandler
+    ) {
+      unauthorizedHandler(code);
+    }
+    throw new ApiError(data.error || `Request failed with HTTP ${res.status}`, res.status, code);
   }
   return data as T;
 }
@@ -216,7 +242,10 @@ export const api = {
       headers: token ? { Authorization: `Bearer ${token}` } : {},
     });
     if (!res.ok) {
-      throw new Error(`Unable to load evidence recording (HTTP ${res.status})`);
+      if (res.status === 401 && unauthorizedHandler) {
+        unauthorizedHandler('AUTH_INVALID_TOKEN');
+      }
+      throw new ApiError(`Unable to load evidence recording (HTTP ${res.status})`, res.status);
     }
     const contentType = res.headers.get('Content-Type') || 'video/webm';
     const buffer = await res.arrayBuffer();

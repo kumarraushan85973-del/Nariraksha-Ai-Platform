@@ -1,7 +1,8 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { DatabaseSync, type SQLInputValue } from 'node:sqlite';
-import type { DbAdapter, DbQueryResult } from './types';
+import { logger } from '../config/logger';
+import type { DbAdapter, DbQueryExecutor, DbQueryResult } from './types';
 
 function convertPgParamsToSqlite(sql: string, params: unknown[]): { sql: string; params: SQLInputValue[] } {
   const orderedParams: SQLInputValue[] = [];
@@ -18,6 +19,18 @@ function convertPgParamsToSqlite(sql: string, params: unknown[]): { sql: string;
     return '?';
   });
   return { sql: convertedSql, params: orderedParams };
+}
+
+function logSqliteError(operation: string, sql: string, err: unknown): void {
+  const sqliteErr = err as { code?: string; errcode?: number; errstr?: string; message?: string };
+  const snippet = sql.trim().replace(/\s+/g, ' ').slice(0, 140);
+  logger.error('db.sqlite', `SQLite ${operation} failed`, {
+    code: sqliteErr?.code,
+    errcode: sqliteErr?.errcode,
+    errstr: sqliteErr?.errstr,
+    message: sqliteErr?.message || String(err),
+    sqlSnippet: snippet,
+  });
 }
 
 export class SqliteAdapter implements DbAdapter {
@@ -41,19 +54,46 @@ export class SqliteAdapter implements DbAdapter {
     const returnsRows =
       trimmed.startsWith('SELECT') ||
       trimmed.startsWith('WITH') ||
+      trimmed.startsWith('PRAGMA') ||
       trimmed.includes('RETURNING');
 
-    const stmt = this.db.prepare(sqliteSql);
-    if (returnsRows) {
-      const rows = stmt.all(...sqliteParams) as T[];
-      return { rows, rowCount: rows.length };
+    try {
+      const stmt = this.db.prepare(sqliteSql);
+      if (returnsRows) {
+        const rows = stmt.all(...sqliteParams) as T[];
+        return { rows, rowCount: rows.length };
+      }
+      const result = stmt.run(...sqliteParams);
+      return { rows: [], rowCount: Number(result.changes || 0) };
+    } catch (err) {
+      logSqliteError('query', sqliteSql, err);
+      throw err;
     }
-    const result = stmt.run(...sqliteParams);
-    return { rows: [], rowCount: Number(result.changes || 0) };
   }
 
   async exec(sql: string): Promise<void> {
-    this.db.exec(sql);
+    try {
+      this.db.exec(sql);
+    } catch (err) {
+      logSqliteError('exec', sql, err);
+      throw err;
+    }
+  }
+
+  async transaction<T>(fn: (tx: DbQueryExecutor) => Promise<T>): Promise<T> {
+    this.db.exec('BEGIN IMMEDIATE;');
+    try {
+      const result = await fn(this);
+      this.db.exec('COMMIT;');
+      return result;
+    } catch (err) {
+      try {
+        this.db.exec('ROLLBACK;');
+      } catch {
+        // Ignore rollback failure if transaction was already aborted
+      }
+      throw err;
+    }
   }
 
   async close(): Promise<void> {

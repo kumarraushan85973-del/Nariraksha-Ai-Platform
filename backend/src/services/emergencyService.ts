@@ -2,12 +2,26 @@ import { v4 as uuidv4 } from 'uuid';
 import { env } from '../config/env';
 import { logger } from '../config/logger';
 import { getDb } from '../db';
+import { AppError } from '../middleware/errorHandler';
 import { MessageModel } from '../models/Message';
 import { notificationService } from './notifications/notificationService';
 import type { NotificationChannel, NotificationContact, NotificationDeliveryResult } from './notifications/types';
 import { sendGlobalSms } from './smsService';
 import { emitToUser } from './socketService';
 import { sendTemplateViaWhatsAppCloud } from './whatsappService';
+
+export async function assertUserExists(userId: string): Promise<void> {
+  const db = getDb();
+  const userRes = await db.query<{ id: string }>('SELECT id FROM users WHERE id = $1 LIMIT 1', [userId]);
+  if (userRes.rows.length === 0) {
+    logger.warn('auth', 'Blocked database write for non-existent userId', { userId });
+    throw new AppError(
+      'Your session is no longer valid because the user account does not exist in the current database. Please sign in again.',
+      401,
+      'AUTH_USER_NOT_FOUND'
+    );
+  }
+}
 
 const DISPATCH_SUCCESS_STATUSES = new Set([
   'QUEUED',
@@ -42,6 +56,32 @@ export async function insertAlertDelivery(params: {
   attemptedAt: string;
 }): Promise<string> {
   const db = getDb();
+  const alertCheck = await db.query<{ id: string }>(
+    'SELECT id FROM emergency_alerts WHERE id = $1 LIMIT 1',
+    [params.alertId]
+  );
+  if (alertCheck.rows.length === 0) {
+    logger.error('emergency', 'Cannot insert alert_deliveries: parent alert_id does not exist', {
+      alertId: params.alertId,
+    });
+    throw new AppError('Emergency alert not found', 404, 'ALERT_NOT_FOUND');
+  }
+
+  let validContactId: string | null = params.contactId;
+  if (validContactId) {
+    const contactCheck = await db.query<{ id: string }>(
+      'SELECT id FROM trusted_contacts WHERE id = $1 LIMIT 1',
+      [validContactId]
+    );
+    if (contactCheck.rows.length === 0) {
+      logger.warn('emergency', 'Clearing missing contact_id before inserting alert_deliveries', {
+        alertId: params.alertId,
+        contactId: validContactId,
+      });
+      validContactId = null;
+    }
+  }
+
   const deliveryId = uuidv4();
   await db.query(
     `INSERT INTO alert_deliveries (
@@ -50,7 +90,7 @@ export async function insertAlertDelivery(params: {
     [
       deliveryId,
       params.alertId,
-      params.contactId,
+      validContactId,
       params.contactName,
       params.channel,
       params.provider,
@@ -99,14 +139,14 @@ export async function getUserSettings(userId: string) {
     return {
       userId,
       customKeywords: [] as string[],
-      confidenceThreshold: 0.68,
-      countdownSeconds: 10,
-      activeAiProvider: 'local_fallback' as const,
+      confidenceThreshold: env.defaultConfidenceThreshold,
+      countdownSeconds: env.defaultCountdownSeconds,
+      activeAiProvider: env.activeAiProvider,
       consentCloudAudio: false,
       autoRecordSosEvidence: true,
       autoShareLiveLocation: true,
       sosRecordingDurationSeconds: env.defaultSosRecordingSeconds,
-      testMode: true,
+      testMode: env.prototypeTestMode,
       preferredLanguage: 'bilingual' as const,
     };
   }
@@ -171,8 +211,26 @@ export async function getLatestLocation(userId: string) {
 
 export async function createEmergencyAlert(input: EmergencyTriggerInput) {
   const db = getDb();
+  await assertUserExists(input.userId);
+
   const settings = await getUserSettings(input.userId);
   const latestLoc = await getLatestLocation(input.userId);
+
+  let validDetectionEventId: string | null = null;
+  if (input.detectionEventId) {
+    const evRes = await db.query<{ id: string }>(
+      'SELECT id FROM detection_events WHERE id = $1 AND user_id = $2 LIMIT 1',
+      [input.detectionEventId, input.userId]
+    );
+    if (evRes.rows.length > 0) {
+      validDetectionEventId = evRes.rows[0].id;
+    } else {
+      logger.warn('emergency', 'Ignoring missing or cross-user detectionEventId during alert creation', {
+        userId: input.userId,
+        detectionEventId: input.detectionEventId,
+      });
+    }
+  }
 
   const latitude = input.latitude ?? latestLoc?.latitude ?? null;
   const longitude = input.longitude ?? latestLoc?.longitude ?? null;
@@ -186,12 +244,16 @@ export async function createEmergencyAlert(input: EmergencyTriggerInput) {
   const alertId = uuidv4();
   const triggeredAt = new Date().toISOString();
 
-  let liveGpsContactIds = input.liveGpsContactIds;
+  const gpsContactsRes = await db.query<{ id: string; share_live_gps: boolean | number }>(
+    'SELECT id, share_live_gps FROM trusted_contacts WHERE user_id = $1',
+    [input.userId]
+  );
+  const ownedContactIds = new Set(gpsContactsRes.rows.map((c) => c.id));
+
+  let liveGpsContactIds = input.liveGpsContactIds
+    ? input.liveGpsContactIds.filter((id) => ownedContactIds.has(id))
+    : undefined;
   if (!liveGpsContactIds) {
-    const gpsContactsRes = await db.query<{ id: string; share_live_gps: boolean | number }>(
-      'SELECT id, share_live_gps FROM trusted_contacts WHERE user_id = $1',
-      [input.userId]
-    );
     const preferred = gpsContactsRes.rows
       .filter((c) => c.share_live_gps === undefined || Boolean(c.share_live_gps))
       .map((c) => c.id);
@@ -207,7 +269,7 @@ export async function createEmergencyAlert(input: EmergencyTriggerInput) {
     [
       alertId,
       input.userId,
-      input.detectionEventId ?? null,
+      validDetectionEventId,
       input.triggerType,
       input.detectedKeyword,
       input.soundCategory,
@@ -226,7 +288,7 @@ export async function createEmergencyAlert(input: EmergencyTriggerInput) {
   const alertRecord = {
     id: alertId,
     userId: input.userId,
-    detectionEventId: input.detectionEventId ?? null,
+    detectionEventId: validDetectionEventId,
     triggerType: input.triggerType,
     detectedKeyword: input.detectedKeyword,
     soundCategory: input.soundCategory,

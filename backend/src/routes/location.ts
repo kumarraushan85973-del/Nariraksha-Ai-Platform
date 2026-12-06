@@ -1,6 +1,7 @@
 import { Router } from 'express';
 import { v4 as uuidv4 } from 'uuid';
 import { z } from 'zod';
+import { logger } from '../config/logger';
 import { getDb } from '../db';
 import { type AuthenticatedRequest, requireAuth } from '../middleware/auth';
 import { validateBody } from '../middleware/validate';
@@ -55,6 +56,11 @@ router.post('/update', requireAuth, validateBody(locationUpdateSchema), async (r
     };
 
     emitToUser(req.user!.userId, 'location:updated', location);
+    logger.info('location', 'Recorded user location update', {
+      userId: req.user!.userId,
+      locationId: id,
+      source: body.source,
+    });
     res.status(201).json({ location });
   } catch (err) {
     next(err);
