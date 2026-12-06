@@ -235,9 +235,9 @@ export const Layout: React.FC<{
               )}
 
               {testMode ? (
-                <StatusBadge tone="amber" label="TEST MODE (SANDBOX)" />
+                <StatusBadge tone="amber" label="PROTOTYPE DRY-RUN MODE" />
               ) : (
-                <StatusBadge tone="green" label="LIVE ADAPTER MODE" />
+                <StatusBadge tone="green" label="ACTUAL SANDBOX / LIVE MODE" />
               )}
             </div>
 

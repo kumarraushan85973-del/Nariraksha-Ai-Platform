@@ -38,7 +38,7 @@ export async function seedDemoData(db: DbAdapter = getDb()): Promise<void> {
       env.defaultCountdownSeconds,
       env.activeAiProvider,
       false,
-      true,
+      env.prototypeTestMode,
       'bilingual',
     ]
   );

@@ -48,6 +48,7 @@ export interface TrustedContact {
   relationship: string;
   preferredMethod: NotificationChannel;
   isTestContact: boolean;
+  shareLiveGps: boolean;
   createdAt?: string;
 }
 
@@ -122,6 +123,20 @@ export interface EmergencyAlert {
   deliveries?: AlertDelivery[];
   evidence?: EmergencyEvidence[];
   locationTrail?: EmergencyLocationPoint[];
+  liveGpsContactIds?: string[];
+}
+
+export interface SandboxInboxItem {
+  id: string;
+  alertId: string | null;
+  contactId: string | null;
+  contactName: string;
+  channel: string;
+  recipientTarget: string;
+  message: string;
+  mapsUrl: string | null;
+  secretVerified: boolean;
+  receivedAt: string;
 }
 
 export interface DetectionEvent {

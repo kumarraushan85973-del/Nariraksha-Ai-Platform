@@ -1,13 +1,14 @@
-import { Compass, LocateFixed, MapPin, Radio } from 'lucide-react';
-import React, { useState } from 'react';
+import { Compass, LocateFixed, MapPin, Radio, Send, Users } from 'lucide-react';
+import React, { useEffect, useState } from 'react';
 import { LocationMap } from '../components/LocationMap';
 import { StatusBadge } from '../components/StatusBadge';
 import { api } from '../services/api';
 import { getBrowserLocation } from '../services/locationService';
-import type { EmergencyLocationPoint, LocationRecord } from '../types';
+import type { EmergencyLocationPoint, LocationRecord, TrustedContact } from '../types';
 
 export const LocationPage: React.FC<{
   location: LocationRecord | null;
+  contacts: TrustedContact[];
   online: boolean;
   liveLocationActive?: boolean;
   liveLocationTrail?: EmergencyLocationPoint[];
@@ -15,6 +16,7 @@ export const LocationPage: React.FC<{
   onLocationUpdated: (loc: LocationRecord) => void;
 }> = ({
   location,
+  contacts,
   online,
   liveLocationActive = false,
   liveLocationTrail = [],
@@ -27,6 +29,38 @@ export const LocationPage: React.FC<{
   const [gpsStatus, setGpsStatus] = useState<string>(location ? 'Available' : 'Not requested');
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
+
+  // Selective Live GPS Person Picker
+  const [selectedContactIds, setSelectedContactIds] = useState<string[]>(() => {
+    const preferred = contacts.filter((c) => c.shareLiveGps).map((c) => c.id);
+    return preferred.length > 0 ? preferred : contacts.map((c) => c.id);
+  });
+  const [sharingLive, setSharingLive] = useState(false);
+  const [shareResults, setShareResults] = useState<Array<{
+    contactName: string;
+    channel: string;
+    provider: string;
+    status: string;
+    providerMessageId: string | null;
+    errorMessage: string | null;
+  }> | null>(null);
+  const [shareError, setShareError] = useState<string | null>(null);
+
+  useEffect(() => {
+    setSelectedContactIds((prev) => {
+      const validIds = new Set(contacts.map((c) => c.id));
+      const kept = prev.filter((id) => validIds.has(id));
+      if (kept.length > 0) return kept;
+      const preferred = contacts.filter((c) => c.shareLiveGps).map((c) => c.id);
+      return preferred.length > 0 ? preferred : contacts.map((c) => c.id);
+    });
+  }, [contacts]);
+
+  const togglePerson = (id: string) => {
+    setSelectedContactIds((prev) =>
+      prev.includes(id) ? prev.filter((item) => item !== id) : [...prev, id]
+    );
+  };
 
   const captureBrowserGps = async () => {
     setBusy(true);
@@ -81,13 +115,52 @@ export const LocationPage: React.FC<{
     }
   };
 
+  const sendLiveGpsToSelected = async () => {
+    if (selectedContactIds.length === 0) {
+      setShareError('Select at least one trusted contact to send your live GPS location.');
+      return;
+    }
+
+    setSharingLive(true);
+    setShareError(null);
+    setShareResults(null);
+
+    try {
+      let coords: { latitude: number; longitude: number; accuracy?: number; source: 'browser_gps' | 'manual_fallback' } | undefined;
+      try {
+        const geo = await getBrowserLocation(4000);
+        coords = {
+          latitude: geo.latitude,
+          longitude: geo.longitude,
+          accuracy: geo.accuracy,
+          source: 'browser_gps',
+        };
+        setLatInput(String(geo.latitude));
+        setLngInput(String(geo.longitude));
+        setGpsStatus('Live GPS Captured & Shared');
+      } catch {
+        // Fallback to latest saved / manual location on backend
+      }
+
+      const res = await api.shareLiveLocationToContacts({
+        contactIds: selectedContactIds,
+        ...(coords || {}),
+      });
+      setShareResults(res.deliveries);
+    } catch (err) {
+      setShareError(err instanceof Error ? err.message : 'Failed to send live GPS');
+    } finally {
+      setSharingLive(false);
+    }
+  };
+
   return (
     <div className="space-y-6">
       <div className="flex flex-wrap items-center justify-between gap-4">
         <div>
-          <h2 className="font-display text-2xl font-extrabold">Location & Interactive Map</h2>
+          <h2 className="font-display text-2xl font-extrabold">Location & Selective Live GPS Sharing</h2>
           <p className="text-sm text-slate-500 dark:text-slate-400">
-            Captures browser geolocation only with explicit permission, with a manual fallback when GPS is blocked indoors.
+            Captures browser geolocation with permission and lets you choose exactly which person(s) receive your Live GPS link.
           </p>
         </div>
 
@@ -151,10 +224,7 @@ export const LocationPage: React.FC<{
             <h3 className="font-display font-bold text-base flex items-center gap-2">
               <MapPin className="w-4 h-4 text-rose-500" /> Interactive Safety Map
             </h3>
-            <StatusBadge
-              tone={location ? 'green' : 'amber'}
-              label={`Status: ${gpsStatus}`}
-            />
+            <StatusBadge tone={location ? 'green' : 'amber'} label={`Status: ${gpsStatus}`} />
           </div>
 
           <LocationMap location={location} online={online} />
@@ -181,79 +251,180 @@ export const LocationPage: React.FC<{
           )}
         </div>
 
-        {/* Manual Location Fallback */}
-        <form
-          onSubmit={saveManualFallback}
-          className="rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 p-5 space-y-4 h-fit"
-        >
-          <div className="flex items-center gap-2">
-            <Compass className="w-4 h-4 text-indigo-500" />
-            <h3 className="font-display font-bold text-base">Manual Location Fallback</h3>
-          </div>
-          <p className="text-xs text-slate-500 dark:text-slate-400">
-            Use when browser GPS is unavailable or for live demo presets.
-          </p>
+        {/* Right Column: Choose Person to Send Live GPS + Manual Location Fallback */}
+        <div className="space-y-6">
+          <div className="rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 p-5 space-y-3.5">
+            <div className="flex items-center justify-between">
+              <h3 className="font-display font-bold text-base flex items-center gap-2">
+                <Users className="w-4 h-4 text-rose-500" /> Choose Person for Live GPS
+              </h3>
+              <span className="text-xs text-slate-500">{selectedContactIds.length} selected</span>
+            </div>
+            <p className="text-xs text-slate-500 dark:text-slate-400">
+              Select which trusted person(s) should receive your Live Google Maps link right now.
+            </p>
 
-          <div>
-            <label className="block text-xs text-slate-500 mb-1">Latitude</label>
-            <input
-              type="text"
-              value={latInput}
-              onChange={(e) => setLatInput(e.target.value)}
-              className="w-full px-3 py-2 rounded-xl bg-slate-100 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-sm font-mono"
-            />
+            {contacts.length === 0 ? (
+              <p className="text-xs text-amber-500">
+                No trusted contacts added yet. Add contacts in Trusted Contacts first.
+              </p>
+            ) : (
+              <div className="space-y-2 max-h-48 overflow-y-auto">
+                {contacts.map((c) => {
+                  const checked = selectedContactIds.includes(c.id);
+                  return (
+                    <label
+                      key={c.id}
+                      className={`flex items-center justify-between gap-2 p-2.5 rounded-xl border text-xs cursor-pointer transition ${
+                        checked
+                          ? 'bg-emerald-500/10 border-emerald-500/40'
+                          : 'bg-slate-50 dark:bg-slate-800/50 border-slate-200 dark:border-slate-700'
+                      }`}
+                    >
+                      <div className="flex items-center gap-2.5 min-w-0">
+                        <input
+                          type="checkbox"
+                          checked={checked}
+                          onChange={() => togglePerson(c.id)}
+                          className="rounded text-emerald-600"
+                        />
+                        <div className="min-w-0">
+                          <div className="font-semibold truncate">{c.name}</div>
+                          <div className="text-[11px] text-slate-500 truncate">
+                            {c.relationship} • {c.phone}
+                          </div>
+                        </div>
+                      </div>
+                      <StatusBadge tone="blue" label={c.preferredMethod.toUpperCase()} />
+                    </label>
+                  );
+                })}
+              </div>
+            )}
+
+            {shareError && (
+              <div className="p-2.5 rounded-xl bg-rose-500/10 text-rose-500 text-xs">{shareError}</div>
+            )}
+
+            <button
+              type="button"
+              disabled={sharingLive || selectedContactIds.length === 0}
+              onClick={() => void sendLiveGpsToSelected()}
+              className="w-full py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white font-semibold text-sm flex items-center justify-center gap-2 disabled:opacity-50"
+            >
+              <Send className="w-4 h-4" />
+              {sharingLive ? 'Sending Live GPS...' : 'Send Live GPS to Selected'}
+            </button>
+
+            {shareResults && (
+              <div className="space-y-1.5 pt-1">
+                {shareResults.map((r, i) => (
+                  <div
+                    key={i}
+                    className="p-2.5 rounded-xl bg-slate-50 dark:bg-slate-800/70 text-xs space-y-1"
+                  >
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="font-semibold">
+                        {r.contactName} ({r.channel.toUpperCase()})
+                      </span>
+                      <StatusBadge
+                        tone={
+                          r.status === 'DELIVERED'
+                            ? 'green'
+                            : r.status === 'SANDBOX_SIMULATED'
+                            ? 'blue'
+                            : r.status === 'NOT_CONFIGURED'
+                            ? 'amber'
+                            : 'red'
+                        }
+                        label={r.status}
+                      />
+                    </div>
+                    {r.providerMessageId && (
+                      <div className="text-[11px] font-mono text-emerald-500 truncate">
+                        Receipt: {r.providerMessageId}
+                      </div>
+                    )}
+                    {r.errorMessage && (
+                      <div className="text-[11px] text-rose-400">{r.errorMessage}</div>
+                    )}
+                  </div>
+                ))}
+              </div>
+            )}
           </div>
 
-          <div>
-            <label className="block text-xs text-slate-500 mb-1">Longitude</label>
-            <input
-              type="text"
-              value={lngInput}
-              onChange={(e) => setLngInput(e.target.value)}
-              className="w-full px-3 py-2 rounded-xl bg-slate-100 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-sm font-mono"
-            />
-          </div>
-
-          <div>
-            <label className="block text-xs text-slate-500 mb-1">Address / Landmark Label</label>
-            <input
-              type="text"
-              value={labelInput}
-              onChange={(e) => setLabelInput(e.target.value)}
-              placeholder="e.g. Metro Gate 2, Bengaluru"
-              className="w-full px-3 py-2 rounded-xl bg-slate-100 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-sm"
-            />
-          </div>
-
-          <div className="flex flex-wrap gap-1.5">
-            {[
-              { name: 'New Delhi', lat: '28.6315', lng: '77.2167' },
-              { name: 'Mumbai', lat: '19.0760', lng: '72.8777' },
-              { name: 'Bengaluru', lat: '12.9716', lng: '77.5946' },
-            ].map((preset) => (
-              <button
-                key={preset.name}
-                type="button"
-                onClick={() => {
-                  setLatInput(preset.lat);
-                  setLngInput(preset.lng);
-                  setLabelInput(`${preset.name} Demo Pin`);
-                }}
-                className="text-[11px] px-2.5 py-1 rounded-lg bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700"
-              >
-                {preset.name}
-              </button>
-            ))}
-          </div>
-
-          <button
-            type="submit"
-            disabled={busy}
-            className="w-full py-2.5 rounded-xl bg-indigo-600 hover:bg-indigo-500 text-white font-semibold text-sm"
+          <form
+            onSubmit={saveManualFallback}
+            className="rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 p-5 space-y-3.5"
           >
-            Save Manual Coordinates
-          </button>
-        </form>
+            <div className="flex items-center gap-2">
+              <Compass className="w-4 h-4 text-indigo-500" />
+              <h3 className="font-display font-bold text-base">Manual Location Fallback</h3>
+            </div>
+
+            <div className="grid grid-cols-2 gap-2">
+              <div>
+                <label className="block text-xs text-slate-500 mb-1">Latitude</label>
+                <input
+                  type="text"
+                  value={latInput}
+                  onChange={(e) => setLatInput(e.target.value)}
+                  className="w-full px-3 py-2 rounded-xl bg-slate-100 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-xs font-mono"
+                />
+              </div>
+              <div>
+                <label className="block text-xs text-slate-500 mb-1">Longitude</label>
+                <input
+                  type="text"
+                  value={lngInput}
+                  onChange={(e) => setLngInput(e.target.value)}
+                  className="w-full px-3 py-2 rounded-xl bg-slate-100 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-xs font-mono"
+                />
+              </div>
+            </div>
+
+            <div>
+              <label className="block text-xs text-slate-500 mb-1">Address / Landmark Label</label>
+              <input
+                type="text"
+                value={labelInput}
+                onChange={(e) => setLabelInput(e.target.value)}
+                placeholder="e.g. Metro Gate 2, Bengaluru"
+                className="w-full px-3 py-2 rounded-xl bg-slate-100 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-xs"
+              />
+            </div>
+
+            <div className="flex flex-wrap gap-1.5">
+              {[
+                { name: 'New Delhi', lat: '28.6315', lng: '77.2167' },
+                { name: 'Mumbai', lat: '19.0760', lng: '72.8777' },
+                { name: 'Bengaluru', lat: '12.9716', lng: '77.5946' },
+              ].map((preset) => (
+                <button
+                  key={preset.name}
+                  type="button"
+                  onClick={() => {
+                    setLatInput(preset.lat);
+                    setLngInput(preset.lng);
+                    setLabelInput(`${preset.name} Demo Pin`);
+                  }}
+                  className="text-[11px] px-2.5 py-1 rounded-lg bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700"
+                >
+                  {preset.name}
+                </button>
+              ))}
+            </div>
+
+            <button
+              type="submit"
+              disabled={busy}
+              className="w-full py-2 rounded-xl bg-indigo-600 hover:bg-indigo-500 text-white font-semibold text-xs"
+            >
+              Save Manual Coordinates
+            </button>
+          </form>
+        </div>
       </div>
     </div>
   );

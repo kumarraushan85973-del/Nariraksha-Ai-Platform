@@ -8,6 +8,7 @@ import type {
   EmergencyLocationPoint,
   LocationRecord,
   NotificationChannel,
+  SandboxInboxItem,
   TrustedContact,
   UserInfo,
   UserSettings,
@@ -112,17 +113,31 @@ export const api = {
     testMode?: boolean;
     latitude?: number | null;
     longitude?: number | null;
+    liveGpsContactIds?: string[];
   }) =>
     request<{ alert: EmergencyAlert }>('/api/emergency/detect', {
       method: 'POST',
       body: JSON.stringify(payload),
     }),
 
-  confirmEmergency: (alertId: string, coords?: { latitude: number; longitude: number }) =>
+  confirmEmergency: (
+    alertId: string,
+    coords?: { latitude: number; longitude: number },
+    liveGpsContactIds?: string[]
+  ) =>
     request<{ alert: EmergencyAlert }>('/api/emergency/confirm', {
       method: 'POST',
-      body: JSON.stringify({ alertId, ...coords }),
+      body: JSON.stringify({ alertId, ...coords, liveGpsContactIds }),
     }),
+
+  updateEmergencyGpsRecipients: (alertId: string, contactIds: string[]) =>
+    request<{ alertId: string; liveGpsContactIds: string[] }>(
+      `/api/emergency/${alertId}/gps-recipients`,
+      {
+        method: 'PUT',
+        body: JSON.stringify({ contactIds }),
+      }
+    ),
 
   cancelEmergency: (alertId: string, reason?: string) =>
     request<{ alert: EmergencyAlert }>('/api/emergency/cancel', {
@@ -228,6 +243,38 @@ export const api = {
 
   getLatestLocation: () =>
     request<{ available: boolean; location: LocationRecord | null }>('/api/location/latest'),
+
+  shareLiveLocationToContacts: (payload: {
+    contactIds: string[];
+    latitude?: number;
+    longitude?: number;
+    accuracy?: number | null;
+    source?: 'browser_gps' | 'manual_fallback' | 'demo_preset';
+  }) =>
+    request<{
+      mapsUrl: string;
+      latitude: number;
+      longitude: number;
+      testMode: boolean;
+      deliveries: Array<{
+        contactId: string;
+        contactName: string;
+        channel: NotificationChannel;
+        provider: string;
+        status: string;
+        providerMessageId: string | null;
+        errorMessage: string | null;
+        attemptedAt: string;
+      }>;
+    }>('/api/location/share-live', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+
+  getSandboxInbox: () => request<{ items: SandboxInboxItem[] }>('/api/sandbox/inbox'),
+
+  clearSandboxInbox: () =>
+    request<{ cleared: boolean }>('/api/sandbox/inbox', { method: 'DELETE' }),
 
   getIntegrations: () =>
     request<{

@@ -9,6 +9,7 @@ import {
   createEmergencyAlert,
   getSosLocationTrail,
   recordLiveSosLocation,
+  updateEmergencyGpsRecipients,
 } from '../services/emergencyService';
 import {
   deleteEvidence,
@@ -29,12 +30,14 @@ const detectSchema = z.object({
   testMode: z.boolean().optional(),
   latitude: z.number().min(-90).max(90).nullable().optional(),
   longitude: z.number().min(-180).max(180).nullable().optional(),
+  liveGpsContactIds: z.array(z.string().min(1)).optional(),
 });
 
 const confirmSchema = z.object({
   alertId: z.string().min(1),
   latitude: z.number().min(-90).max(90).optional(),
   longitude: z.number().min(-180).max(180).optional(),
+  liveGpsContactIds: z.array(z.string().min(1)).optional(),
 });
 
 const cancelSchema = z.object({
@@ -56,6 +59,7 @@ router.post('/detect', requireAuth, validateBody(detectSchema), async (req: Auth
       testMode: body.testMode,
       latitude: body.latitude,
       longitude: body.longitude,
+      liveGpsContactIds: body.liveGpsContactIds,
     });
 
     res.status(201).json({ alert });
@@ -72,7 +76,8 @@ router.post('/confirm', requireAuth, validateBody(confirmSchema), async (req: Au
       req.user!.name,
       body.alertId,
       body.latitude,
-      body.longitude
+      body.longitude,
+      body.liveGpsContactIds
     );
 
     if (!result) {
@@ -341,5 +346,32 @@ router.get('/:alertId/location-trail', requireAuth, async (req: AuthenticatedReq
     next(err);
   }
 });
+
+const gpsRecipientsSchema = z.object({
+  contactIds: z.array(z.string().min(1)),
+});
+
+router.put(
+  '/:alertId/gps-recipients',
+  requireAuth,
+  validateBody(gpsRecipientsSchema),
+  async (req: AuthenticatedRequest, res, next) => {
+    try {
+      const body = req.body as z.infer<typeof gpsRecipientsSchema>;
+      const updated = await updateEmergencyGpsRecipients(
+        req.user!.userId,
+        String(req.params.alertId),
+        body.contactIds
+      );
+      if (!updated) {
+        res.status(404).json({ error: 'Emergency alert not found', code: 'ALERT_NOT_FOUND' });
+        return;
+      }
+      res.json(updated);
+    } catch (err) {
+      next(err);
+    }
+  }
+);
 
 export default router;

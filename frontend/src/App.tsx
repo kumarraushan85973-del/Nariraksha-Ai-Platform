@@ -78,6 +78,7 @@ const NariRakshaWorkspace: React.FC = () => {
     mapsUrl: string;
   } | null>(null);
   const [liveLocationError, setLiveLocationError] = useState<string | null>(null);
+  const [selectedGpsContactIds, setSelectedGpsContactIds] = useState<string[]>([]);
   const stopLocationWatchRef = useRef<(() => void) | null>(null);
   const liveLocationAlertIdRef = useRef<string | null>(null);
 
@@ -356,10 +357,19 @@ const NariRakshaWorkspace: React.FC = () => {
   // Automatically start camera & audio recording and live GPS sharing when an SOS alert becomes active
   useEffect(() => {
     if (activeAlert && activeAlert.status === 'pending_countdown') {
+      const defaults =
+        activeAlert.liveGpsContactIds && activeAlert.liveGpsContactIds.length > 0
+          ? activeAlert.liveGpsContactIds
+          : (dashboard?.trustedContacts || [])
+              .filter((c) => c.shareLiveGps)
+              .map((c) => c.id);
+      setSelectedGpsContactIds(
+        defaults.length > 0 ? defaults : (dashboard?.trustedContacts || []).map((c) => c.id)
+      );
       void startAutoSosRecording(activeAlert);
       startAutoLiveLocation(activeAlert);
     }
-  }, [activeAlert, startAutoSosRecording, startAutoLiveLocation]);
+  }, [activeAlert, dashboard?.trustedContacts, startAutoSosRecording, startAutoLiveLocation]);
 
   useEffect(() => {
     return () => {
@@ -595,6 +605,7 @@ const NariRakshaWorkspace: React.FC = () => {
       {activeTab === 'location' && (
         <LocationPage
           location={dashboard.latestLocation}
+          contacts={dashboard.trustedContacts}
           online={online}
           liveLocationActive={liveLocationActive}
           liveLocationTrail={
@@ -636,6 +647,14 @@ const NariRakshaWorkspace: React.FC = () => {
         liveLocationCoords={liveLocationCoords}
         liveLocationError={liveLocationError}
         onStopLiveLocation={stopLiveLocationShare}
+        contacts={dashboard.trustedContacts}
+        selectedContactIds={selectedGpsContactIds}
+        onChangeSelectedContacts={(ids) => {
+          setSelectedGpsContactIds(ids);
+          if (activeAlert) {
+            void api.updateEmergencyGpsRecipients(activeAlert.id, ids).catch(() => {});
+          }
+        }}
         onResolved={(updated) => {
           if (updated.status === 'cancelled_false_alarm') {
             discardSosRecording();

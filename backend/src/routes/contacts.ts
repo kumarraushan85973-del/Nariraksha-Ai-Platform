@@ -17,6 +17,7 @@ const contactSchema = z.object({
   relationship: z.string().trim().min(2).max(50),
   preferredMethod: z.enum(['sms', 'email', 'whatsapp', 'webhook']),
   isTestContact: z.boolean().default(false),
+  shareLiveGps: z.boolean().default(true),
 });
 
 function mapContactRow(row: Record<string, unknown>) {
@@ -28,6 +29,7 @@ function mapContactRow(row: Record<string, unknown>) {
     relationship: String(row.relationship),
     preferredMethod: String(row.preferred_method) as NotificationChannel,
     isTestContact: Boolean(row.is_test_contact),
+    shareLiveGps: row.share_live_gps === undefined ? true : Boolean(row.share_live_gps),
     createdAt: String(row.created_at),
     updatedAt: String(row.updated_at),
   };
@@ -55,8 +57,8 @@ router.post('/', requireAuth, validateBody(contactSchema), async (req: Authentic
 
     await db.query(
       `INSERT INTO trusted_contacts (
-        id, user_id, name, phone, email, relationship, preferred_method, is_test_contact, created_at, updated_at
-      ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)`,
+        id, user_id, name, phone, email, relationship, preferred_method, is_test_contact, share_live_gps, created_at, updated_at
+      ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)`,
       [
         id,
         req.user!.userId,
@@ -66,6 +68,7 @@ router.post('/', requireAuth, validateBody(contactSchema), async (req: Authentic
         body.relationship,
         body.preferredMethod,
         body.isTestContact,
+        body.shareLiveGps,
         now,
         now,
       ]
@@ -98,8 +101,8 @@ router.put('/:id', requireAuth, validateBody(contactSchema.partial()), async (re
     await db.query(
       `UPDATE trusted_contacts
        SET name = $1, phone = $2, email = $3, relationship = $4,
-           preferred_method = $5, is_test_contact = $6, updated_at = $7
-       WHERE id = $8 AND user_id = $9`,
+           preferred_method = $5, is_test_contact = $6, share_live_gps = $7, updated_at = $8
+       WHERE id = $9 AND user_id = $10`,
       [
         updates.name ?? existing.name,
         updates.phone ?? existing.phone,
@@ -107,6 +110,7 @@ router.put('/:id', requireAuth, validateBody(contactSchema.partial()), async (re
         updates.relationship ?? existing.relationship,
         updates.preferredMethod ?? existing.preferredMethod,
         updates.isTestContact ?? existing.isTestContact,
+        updates.shareLiveGps ?? existing.shareLiveGps,
         now,
         req.params.id,
         req.user!.userId,

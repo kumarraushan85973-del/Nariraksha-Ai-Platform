@@ -17,6 +17,7 @@ export interface EmergencyTriggerInput {
   testMode?: boolean;
   latitude?: number | null;
   longitude?: number | null;
+  liveGpsContactIds?: string[];
 }
 
 export async function getUserSettings(userId: string) {
@@ -118,11 +119,24 @@ export async function createEmergencyAlert(input: EmergencyTriggerInput) {
   const alertId = uuidv4();
   const triggeredAt = new Date().toISOString();
 
+  let liveGpsContactIds = input.liveGpsContactIds;
+  if (!liveGpsContactIds) {
+    const gpsContactsRes = await db.query<{ id: string; share_live_gps: boolean | number }>(
+      'SELECT id, share_live_gps FROM trusted_contacts WHERE user_id = $1',
+      [input.userId]
+    );
+    const preferred = gpsContactsRes.rows
+      .filter((c) => c.share_live_gps === undefined || Boolean(c.share_live_gps))
+      .map((c) => c.id);
+    liveGpsContactIds = preferred.length > 0 ? preferred : gpsContactsRes.rows.map((c) => c.id);
+  }
+
   await db.query(
     `INSERT INTO emergency_alerts (
       id, user_id, detection_event_id, trigger_type, detected_keyword, sound_category,
-      confidence, status, countdown_seconds, test_mode, latitude, longitude, maps_url, triggered_at
-    ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14)`,
+      confidence, status, countdown_seconds, test_mode, latitude, longitude, maps_url,
+      live_gps_contact_ids_json, triggered_at
+    ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15)`,
     [
       alertId,
       input.userId,
@@ -137,6 +151,7 @@ export async function createEmergencyAlert(input: EmergencyTriggerInput) {
       latitude,
       longitude,
       mapsUrl,
+      JSON.stringify(liveGpsContactIds),
       triggeredAt,
     ]
   );
@@ -155,6 +170,7 @@ export async function createEmergencyAlert(input: EmergencyTriggerInput) {
     latitude,
     longitude,
     mapsUrl,
+    liveGpsContactIds,
     triggeredAt,
   };
 
@@ -174,7 +190,8 @@ export async function confirmEmergencyAlert(
   userName: string,
   alertId: string,
   overrideLat?: number,
-  overrideLng?: number
+  overrideLng?: number,
+  overrideContactIds?: string[]
 ) {
   const db = getDb();
   const alertRes = await db.query<{
@@ -188,6 +205,7 @@ export async function confirmEmergencyAlert(
     latitude: number | null;
     longitude: number | null;
     maps_url: string | null;
+    live_gps_contact_ids_json?: string;
     triggered_at: string;
   }>('SELECT * FROM emergency_alerts WHERE id = $1 AND user_id = $2', [alertId, userId]);
 
@@ -215,11 +233,25 @@ export async function confirmEmergencyAlert(
     email: string;
     preferred_method: NotificationChannel;
     is_test_contact: boolean | number;
-  }>('SELECT id, name, phone, email, preferred_method, is_test_contact FROM trusted_contacts WHERE user_id = $1', [
-    userId,
-  ]);
+    share_live_gps?: boolean | number;
+  }>(
+    'SELECT id, name, phone, email, preferred_method, is_test_contact, share_live_gps FROM trusted_contacts WHERE user_id = $1',
+    [userId]
+  );
 
-  const contacts: NotificationContact[] = contactsRes.rows.map((c) => ({
+  let selectedIds = overrideContactIds;
+  if (!selectedIds) {
+    try {
+      const parsed = JSON.parse(alert.live_gps_contact_ids_json || '[]') as string[];
+      if (Array.isArray(parsed) && parsed.length > 0) {
+        selectedIds = parsed;
+      }
+    } catch {
+      selectedIds = undefined;
+    }
+  }
+
+  const allContacts: NotificationContact[] = contactsRes.rows.map((c) => ({
     id: c.id,
     name: c.name,
     phone: c.phone,
@@ -227,6 +259,11 @@ export async function confirmEmergencyAlert(
     preferredMethod: c.preferred_method,
     isTestContact: Boolean(c.is_test_contact),
   }));
+
+  const contacts =
+    selectedIds && selectedIds.length > 0
+      ? allContacts.filter((c) => selectedIds!.includes(c.id))
+      : allContacts;
 
   const testMode = Boolean(alert.test_mode);
   const deliveries = await notificationService.dispatchBatch(contacts, {
@@ -276,11 +313,22 @@ export async function confirmEmergencyAlert(
   }
 
   const resolvedAt = new Date().toISOString();
+  const finalRecipientIds = contacts.map((c) => c.id);
   await db.query(
     `UPDATE emergency_alerts
-     SET status = $1, latitude = $2, longitude = $3, maps_url = $4, resolved_at = $5
-     WHERE id = $6 AND user_id = $7`,
-    [finalStatus, latitude, longitude, mapsUrl, resolvedAt, alert.id, userId]
+     SET status = $1, latitude = $2, longitude = $3, maps_url = $4,
+         live_gps_contact_ids_json = $5, resolved_at = $6
+     WHERE id = $7 AND user_id = $8`,
+    [
+      finalStatus,
+      latitude,
+      longitude,
+      mapsUrl,
+      JSON.stringify(finalRecipientIds),
+      resolvedAt,
+      alert.id,
+      userId,
+    ]
   );
 
   const result = {
@@ -290,6 +338,7 @@ export async function confirmEmergencyAlert(
     latitude,
     longitude,
     mapsUrl,
+    liveGpsContactIds: finalRecipientIds,
     resolvedAt,
     deliveries,
   };
@@ -453,4 +502,18 @@ export async function getSosLocationTrail(alertId: string) {
     source: r.source,
     recordedAt: r.recorded_at,
   }));
+}
+
+export async function updateEmergencyGpsRecipients(
+  userId: string,
+  alertId: string,
+  contactIds: string[]
+) {
+  const db = getDb();
+  const res = await db.query(
+    'UPDATE emergency_alerts SET live_gps_contact_ids_json = $1 WHERE id = $2 AND user_id = $3',
+    [JSON.stringify(contactIds), alertId, userId]
+  );
+  if (res.rowCount === 0) return null;
+  return { alertId, liveGpsContactIds: contactIds };
 }

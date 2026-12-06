@@ -45,8 +45,8 @@ export class TwilioSmsAdapter implements NotificationAdapter {
     }
 
     const body = new URLSearchParams({
-      To: contact.phone,
-      From: env.twilioFromNumber,
+      To: contact.phone.replace(/[\s()-]/g, ''),
+      From: env.twilioFromNumber.replace(/[\s()-]/g, ''),
       Body: buildEmergencyMessage(contact, payload),
     });
 

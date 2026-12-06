@@ -12,6 +12,7 @@ import emergencyRoutes from './routes/emergency';
 import healthRoutes from './routes/health';
 import integrationsRoutes from './routes/integrations';
 import locationRoutes from './routes/location';
+import sandboxRoutes from './routes/sandbox';
 import voiceRoutes from './routes/voice';
 import { openApiSpec } from './services/openapi';
 
@@ -47,6 +48,7 @@ export function createApp() {
   app.use('/api/contacts', contactsRoutes);
   app.use('/api/location', locationRoutes);
   app.use('/api/integrations', integrationsRoutes);
+  app.use('/api/sandbox', sandboxRoutes);
 
   app.use((_req, res) => {
     res.status(404).json({ error: 'Endpoint not found', code: 'NOT_FOUND' });

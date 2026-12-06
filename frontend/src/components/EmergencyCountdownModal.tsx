@@ -11,7 +11,7 @@ import {
 import React, { useEffect, useRef, useState } from 'react';
 import { api } from '../services/api';
 import { getBrowserLocation } from '../services/locationService';
-import type { EmergencyAlert } from '../types';
+import type { EmergencyAlert, TrustedContact } from '../types';
 
 export type SosRecordingState = 'idle' | 'starting' | 'recording' | 'saving' | 'saved' | 'error';
 
@@ -29,6 +29,9 @@ export const EmergencyCountdownModal: React.FC<{
   liveLocationCoords: { latitude: number; longitude: number; accuracy: number | null; mapsUrl: string } | null;
   liveLocationError: string | null;
   onStopLiveLocation: () => void;
+  contacts: TrustedContact[];
+  selectedContactIds: string[];
+  onChangeSelectedContacts: (ids: string[]) => void;
   onResolved: (updated: EmergencyAlert) => void;
   onClose: () => void;
 }> = ({
@@ -45,6 +48,9 @@ export const EmergencyCountdownModal: React.FC<{
   liveLocationCoords,
   liveLocationError,
   onStopLiveLocation,
+  contacts,
+  selectedContactIds,
+  onChangeSelectedContacts,
   onResolved,
   onClose,
 }) => {
@@ -101,7 +107,11 @@ export const EmergencyCountdownModal: React.FC<{
       } catch {
         // Fallback smoothly to latest stored location on backend
       }
-      const res = await api.confirmEmergency(alert.id, coords);
+      const res = await api.confirmEmergency(
+        alert.id,
+        coords,
+        selectedContactIds.length > 0 ? selectedContactIds : undefined
+      );
       setResolvedAlert(res.alert);
       onResolved(res.alert);
     } catch (err) {
@@ -291,6 +301,39 @@ export const EmergencyCountdownModal: React.FC<{
                   {liveLocationError} (Using latest stored fallback coordinates.)
                 </p>
               )}
+              {contacts.length > 0 && !resolvedAlert && (
+                <div className="pt-1.5 border-t border-emerald-500/20 space-y-1">
+                  <span className="text-[11px] font-semibold text-slate-600 dark:text-slate-300 block">
+                    Send Live GPS & Alert to:
+                  </span>
+                  <div className="flex flex-wrap gap-1.5">
+                    {contacts.map((c) => {
+                      const active = selectedContactIds.includes(c.id);
+                      return (
+                        <button
+                          key={c.id}
+                          type="button"
+                          onClick={() =>
+                            onChangeSelectedContacts(
+                              active
+                                ? selectedContactIds.filter((id) => id !== c.id)
+                                : [...selectedContactIds, c.id]
+                            )
+                          }
+                          className={`px-2 py-1 rounded-lg border text-[11px] font-semibold transition ${
+                            active
+                              ? 'bg-emerald-600 text-white border-emerald-500'
+                              : 'bg-white dark:bg-slate-900 text-slate-600 dark:text-slate-300 border-slate-300 dark:border-slate-700'
+                          }`}
+                        >
+                          {active ? '✓ ' : ''}
+                          {c.name} ({c.preferredMethod.toUpperCase()})
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+              )}
             </div>
           )}
 
@@ -367,25 +410,35 @@ export const EmergencyCountdownModal: React.FC<{
                       resolvedAlert.deliveries?.map((d, idx) => (
                         <div
                           key={idx}
-                          className="flex items-center justify-between text-xs p-2.5 rounded-lg bg-slate-100 dark:bg-slate-800/70"
+                          className="text-xs p-2.5 rounded-lg bg-slate-100 dark:bg-slate-800/70 space-y-1"
                         >
-                          <div>
-                            <span className="font-semibold text-slate-900 dark:text-white">{d.contactName}</span>
-                            <span className="text-slate-500 ml-2 uppercase">{d.channel}</span>
+                          <div className="flex items-center justify-between">
+                            <div>
+                              <span className="font-semibold text-slate-900 dark:text-white">{d.contactName}</span>
+                              <span className="text-slate-500 ml-2 uppercase">{d.channel}</span>
+                            </div>
+                            <span
+                              className={`font-semibold px-2 py-0.5 rounded ${
+                                d.status === 'DELIVERED'
+                                  ? 'bg-emerald-500/20 text-emerald-600 dark:text-emerald-300'
+                                  : d.status === 'SANDBOX_SIMULATED'
+                                  ? 'bg-sky-500/20 text-sky-600 dark:text-sky-300'
+                                  : d.status === 'NOT_CONFIGURED'
+                                  ? 'bg-amber-500/20 text-amber-600 dark:text-amber-300'
+                                  : 'bg-rose-500/20 text-rose-600 dark:text-rose-300'
+                              }`}
+                            >
+                              {d.status === 'SANDBOX_SIMULATED' ? 'SIMULATED (TEST MODE)' : d.status}
+                            </span>
                           </div>
-                          <span
-                            className={`font-semibold px-2 py-0.5 rounded ${
-                              d.status === 'DELIVERED'
-                                ? 'bg-emerald-500/20 text-emerald-600 dark:text-emerald-300'
-                                : d.status === 'SANDBOX_SIMULATED'
-                                ? 'bg-sky-500/20 text-sky-600 dark:text-sky-300'
-                                : d.status === 'NOT_CONFIGURED'
-                                ? 'bg-amber-500/20 text-amber-600 dark:text-amber-300'
-                                : 'bg-rose-500/20 text-rose-600 dark:text-rose-300'
-                            }`}
-                          >
-                            {d.status === 'SANDBOX_SIMULATED' ? 'SIMULATED (TEST MODE)' : d.status}
-                          </span>
+                          {d.providerMessageId && (
+                            <div className="text-[11px] font-mono text-emerald-600 dark:text-emerald-300">
+                              Receipt: {d.providerMessageId}
+                            </div>
+                          )}
+                          {d.errorMessage && (
+                            <div className="text-[11px] text-rose-500">{d.errorMessage}</div>
+                          )}
                         </div>
                       ))
                     )}

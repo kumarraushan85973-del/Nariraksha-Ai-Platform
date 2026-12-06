@@ -148,6 +148,19 @@ export const openApiSpec = {
     '/api/location/latest': {
       get: { summary: 'Retrieve latest recorded location', responses: { '200': { description: 'Latest location object' } } },
     },
+    '/api/location/share-live': {
+      post: { summary: 'Send live GPS coordinates immediately to selected trusted contacts', responses: { '200': { description: 'Per-recipient delivery receipts' } } },
+    },
+    '/api/emergency/{alertId}/gps-recipients': {
+      put: { summary: 'Update which trusted contacts receive live GPS during an active SOS alert', responses: { '200': { description: 'Updated recipient IDs' } } },
+    },
+    '/api/sandbox/webhook': {
+      post: { summary: 'Built-in HTTP Sandbox Webhook Receiver', security: [], responses: { '201': { description: 'Webhook payload accepted and recorded' } } },
+    },
+    '/api/sandbox/inbox': {
+      get: { summary: 'List received payloads in the Sandbox Webhook Receiver inbox', responses: { '200': { description: 'Received sandbox items' } } },
+      delete: { summary: 'Clear the Sandbox Webhook Receiver inbox', responses: { '200': { description: 'Cleared' } } },
+    },
     '/api/integrations': {
       get: { summary: 'Get configured AI and notification integration statuses', responses: { '200': { description: 'Integrations status' } } },
     },

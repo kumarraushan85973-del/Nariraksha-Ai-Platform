@@ -15,6 +15,7 @@ export const ContactsPage: React.FC<{
   const [relationship, setRelationship] = useState('');
   const [preferredMethod, setPreferredMethod] = useState<NotificationChannel>('sms');
   const [isTestContact, setIsTestContact] = useState(true);
+  const [shareLiveGps, setShareLiveGps] = useState(true);
   const [busy, setBusy] = useState(false);
   const [feedback, setFeedback] = useState<{ tone: 'green' | 'red'; text: string } | null>(null);
 
@@ -26,6 +27,7 @@ export const ContactsPage: React.FC<{
     setRelationship('');
     setPreferredMethod('sms');
     setIsTestContact(true);
+    setShareLiveGps(true);
   };
 
   const handleSubmit = async (e: React.FormEvent) => {
@@ -41,6 +43,7 @@ export const ContactsPage: React.FC<{
           relationship,
           preferredMethod,
           isTestContact,
+          shareLiveGps,
         });
         setFeedback({ tone: 'green', text: 'Trusted contact updated.' });
       } else {
@@ -51,6 +54,7 @@ export const ContactsPage: React.FC<{
           relationship,
           preferredMethod,
           isTestContact,
+          shareLiveGps,
         });
         setFeedback({ tone: 'green', text: 'Trusted contact added.' });
       }
@@ -71,6 +75,17 @@ export const ContactsPage: React.FC<{
     setRelationship(c.relationship);
     setPreferredMethod(c.preferredMethod);
     setIsTestContact(c.isTestContact);
+    setShareLiveGps(c.shareLiveGps ?? true);
+  };
+
+  const toggleLiveGps = async (c: TrustedContact) => {
+    setFeedback(null);
+    try {
+      await api.updateContact(c.id, { shareLiveGps: !c.shareLiveGps });
+      await onRefresh();
+    } catch (err) {
+      setFeedback({ tone: 'red', text: err instanceof Error ? err.message : 'Failed to update contact' });
+    }
   };
 
   const handleDelete = async (id: string) => {
@@ -89,9 +104,11 @@ export const ContactsPage: React.FC<{
     try {
       const res = await api.testContactNotification(c.id);
       const status = String(res.delivery.status || 'UNKNOWN');
+      const errDetail = res.delivery.errorMessage ? ` — ${String(res.delivery.errorMessage)}` : '';
+      const msgId = res.delivery.providerMessageId ? ` (ID: ${String(res.delivery.providerMessageId)})` : '';
       setFeedback({
         tone: status === 'DELIVERED' || status === 'SANDBOX_SIMULATED' ? 'green' : 'red',
-        text: `Test notification for ${c.name}: ${status} (${res.delivery.provider || 'adapter'})`,
+        text: `Test notification for ${c.name}: ${status} via ${res.delivery.provider || 'adapter'}${msgId}${errDetail}`,
       });
     } catch (err) {
       setFeedback({ tone: 'red', text: err instanceof Error ? err.message : 'Test alert failed' });
@@ -202,6 +219,16 @@ export const ContactsPage: React.FC<{
             Allow Test Notifications for this contact
           </label>
 
+          <label className="flex items-center gap-2 text-xs text-slate-600 dark:text-slate-300">
+            <input
+              type="checkbox"
+              checked={shareLiveGps}
+              onChange={(e) => setShareLiveGps(e.target.checked)}
+              className="rounded border-slate-300 text-emerald-600"
+            />
+            Receive Live GPS coordinates during SOS
+          </label>
+
           <div className="flex gap-2 pt-2">
             <button
               type="submit"
@@ -238,6 +265,17 @@ export const ContactsPage: React.FC<{
                   <div className="flex items-center gap-2 flex-wrap">
                     <span className="font-bold text-base">{c.name}</span>
                     <StatusBadge tone="blue" label={c.preferredMethod.toUpperCase()} />
+                    <button
+                      type="button"
+                      onClick={() => void toggleLiveGps(c)}
+                      className="focus:outline-none"
+                      title="Toggle whether this person receives Live GPS by default"
+                    >
+                      <StatusBadge
+                        tone={c.shareLiveGps ? 'green' : 'slate'}
+                        label={c.shareLiveGps ? 'Live GPS: ON' : 'Live GPS: OFF'}
+                      />
+                    </button>
                     {c.isTestContact ? (
                       <StatusBadge tone="amber" label="Test Contact Enabled" />
                     ) : (

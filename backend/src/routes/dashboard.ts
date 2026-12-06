@@ -84,6 +84,7 @@ router.get('/dashboard', requireAuth, async (req: AuthenticatedRequest, res, nex
       relationship: c.relationship,
       preferredMethod: c.preferred_method,
       isTestContact: Boolean(c.is_test_contact),
+      shareLiveGps: c.share_live_gps === undefined ? true : Boolean(c.share_live_gps),
       createdAt: c.created_at,
     }));
 
