@@ -4,6 +4,7 @@ import {
   Cpu,
   Film,
   MapPin,
+  MessageSquare,
   Mic,
   ShieldAlert,
   ShieldCheck,
@@ -12,6 +13,7 @@ import {
 import React from 'react';
 import { StatusBadge } from '../components/StatusBadge';
 import type { NavTab } from '../components/Layout';
+import { formatDurationSeconds } from '../services/evidenceRecorder';
 import type { DashboardPayload } from '../types';
 
 export const DashboardPage: React.FC<{
@@ -82,6 +84,14 @@ export const DashboardPage: React.FC<{
             className="px-4 py-3 rounded-xl bg-rose-600 hover:bg-rose-500 text-white font-semibold text-sm flex items-center gap-2 shadow-lg shadow-rose-600/30"
           >
             <ShieldAlert className="w-4 h-4" /> Emergency Test Button
+          </button>
+
+          <button
+            type="button"
+            onClick={() => onNavigate('messaging')}
+            className="px-4 py-3 rounded-xl bg-white/10 hover:bg-white/20 border border-white/20 text-white font-semibold text-sm flex items-center gap-2"
+          >
+            <MessageSquare className="w-4 h-4" /> Direct SMS / WhatsApp
           </button>
         </div>
       </div>
@@ -198,6 +208,12 @@ export const DashboardPage: React.FC<{
                     </div>
                     <div className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
                       {new Date(a.triggeredAt).toLocaleString()} • Trigger: {a.triggerType.replace('_', ' ')}
+                      {a.deliveries && a.deliveries.length > 0 && (
+                        <span>
+                          {' '}• Notifications: {a.deliveries.length} (
+                          {a.deliveries.map((d) => `${d.channel.toUpperCase()}:${d.status}`).slice(0, 3).join(', ')})
+                        </span>
+                      )}
                     </div>
                   </div>
                   <StatusBadge
@@ -367,7 +383,7 @@ export const DashboardPage: React.FC<{
                   </span>
                   <StatusBadge
                     tone={ev.mediaType === 'video_audio' ? 'red' : 'blue'}
-                    label={`${Math.max(1, Math.round(ev.durationMs / 1000))}s`}
+                    label={formatDurationSeconds(Math.max(1, Math.round(ev.durationMs / 1000)))}
                   />
                 </div>
                 <div className="text-slate-500">

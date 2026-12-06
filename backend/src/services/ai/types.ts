@@ -43,6 +43,8 @@ export interface AiAnalyzeInput {
   preferredProvider: AiProviderId;
   consentCloudAudio: boolean;
   audioBase64Wav?: string;
+  keywordOnlyMode?: boolean;
+  customKeywordsOnly?: boolean;
 }
 
 export interface AiAnalysisResult {
@@ -88,4 +90,61 @@ export interface AiProviderAdapter {
       audioResult: AudioClassificationResult;
     }
   ): Promise<AiAnalysisResult>;
+}
+
+const VALID_SOUND_CATEGORIES: SoundCategory[] = [
+  'scream',
+  'shouting',
+  'panic_vocal',
+  'speech_normal',
+  'ambient_noise',
+];
+
+export function normalizeCloudAiResult(params: {
+  providerUsed: AiProviderId;
+  input: AiAnalyzeInput;
+  localBaseline: {
+    keywordResult: KeywordMatchResult;
+    audioResult: AudioClassificationResult;
+  };
+  parsed: {
+    isEmergency?: boolean;
+    confidence?: number;
+    soundCategory?: SoundCategory;
+    detectedKeyword?: string | null;
+    transcript?: string;
+    reasoning?: string;
+  };
+  defaultReasoning: string;
+  disclaimer: string;
+  latencyMs: number;
+}): AiAnalysisResult {
+  const rawConfidence = Number(
+    params.parsed.confidence ?? params.localBaseline.audioResult.distressScore
+  );
+  const clamped = Number.isFinite(rawConfidence)
+    ? Math.max(0, Math.min(1, rawConfidence))
+    : params.localBaseline.audioResult.distressScore;
+
+  const soundCategory = VALID_SOUND_CATEGORIES.includes(
+    params.parsed.soundCategory as SoundCategory
+  )
+    ? (params.parsed.soundCategory as SoundCategory)
+    : params.localBaseline.audioResult.soundCategory;
+
+  return {
+    detectedKeyword:
+      params.parsed.detectedKeyword ?? params.localBaseline.keywordResult.matchedKeyword,
+    allKeywordMatches: params.localBaseline.keywordResult.allMatches,
+    soundCategory,
+    confidence: Number(clamped.toFixed(3)),
+    threshold: params.input.threshold,
+    isEmergency: clamped >= params.input.threshold && Boolean(params.parsed.isEmergency ?? true),
+    providerUsed: params.providerUsed,
+    fallbackUsed: false,
+    latencyMs: params.latencyMs,
+    transcriptUsed: params.parsed.transcript || params.input.transcript,
+    reasoning: params.parsed.reasoning || params.defaultReasoning,
+    disclaimer: params.disclaimer,
+  };
 }

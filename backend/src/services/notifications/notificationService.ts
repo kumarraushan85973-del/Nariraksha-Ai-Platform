@@ -1,6 +1,6 @@
 import { ResendEmailAdapter } from './emailAdapter';
+import { Msg91SmsAdapter } from './msg91SmsAdapter';
 import { simulateSandboxDelivery } from './sandboxAdapter';
-import { TwilioSmsAdapter } from './twilioSmsAdapter';
 import type {
   NotificationAdapter,
   NotificationChannel,
@@ -17,7 +17,7 @@ class NotificationService {
 
   constructor() {
     this.adapters = {
-      sms: new TwilioSmsAdapter(),
+      sms: new Msg91SmsAdapter(),
       email: new ResendEmailAdapter(),
       whatsapp: new WhatsAppCloudAdapter(),
       webhook: new WebhookNotificationAdapter(),

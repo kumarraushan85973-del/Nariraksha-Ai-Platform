@@ -1,33 +1,37 @@
 import type { Server as HttpServer } from 'node:http';
-import jwt from 'jsonwebtoken';
 import { Server as SocketIOServer } from 'socket.io';
 import { env } from '../config/env';
 import { logger } from '../config/logger';
-import type { AuthPayload } from '../middleware/auth';
+import { type AuthPayload, verifyAuthToken } from '../middleware/auth';
 
 let io: SocketIOServer | null = null;
 
 export function initSocketServer(httpServer: HttpServer): SocketIOServer {
   io = new SocketIOServer(httpServer, {
     cors: {
-      origin: env.frontendOrigin,
+      origin: env.corsOrigins.length === 1 ? env.corsOrigins[0] : env.corsOrigins,
       methods: ['GET', 'POST'],
       credentials: true,
     },
   });
 
   io.use((socket, next) => {
+    const authHeader = socket.handshake.headers.authorization;
+    const bearerToken =
+      typeof authHeader === 'string' && authHeader.startsWith('Bearer ')
+        ? authHeader.slice('Bearer '.length).trim()
+        : undefined;
     const token =
-      (socket.handshake.auth?.token as string | undefined) ||
-      (socket.handshake.headers.authorization?.replace('Bearer ', '') as string | undefined);
+      (typeof socket.handshake.auth?.token === 'string'
+        ? socket.handshake.auth.token.trim()
+        : undefined) || bearerToken;
 
     if (!token) {
       return next(new Error('AUTH_REQUIRED'));
     }
 
     try {
-      const payload = jwt.verify(token, env.jwtSecret) as AuthPayload;
-      socket.data.user = payload;
+      socket.data.user = verifyAuthToken(token);
       return next();
     } catch {
       return next(new Error('AUTH_INVALID'));
@@ -46,9 +50,13 @@ export function initSocketServer(httpServer: HttpServer): SocketIOServer {
     });
 
     socket.on('voice:telemetry', (telemetry: Record<string, unknown>) => {
-      // Echo/broadcast live telemetry across user's active dashboard tabs
+      if (!telemetry || typeof telemetry !== 'object' || Array.isArray(telemetry)) {
+        return;
+      }
+      // Echo only safe numeric/status telemetry fields across user's active dashboard tabs
       io?.to(room).emit('voice:telemetry', {
-        ...telemetry,
+        audioLevel: typeof telemetry.audioLevel === 'number' ? telemetry.audioLevel : undefined,
+        micActive: typeof telemetry.micActive === 'boolean' ? telemetry.micActive : undefined,
         serverTimestamp: new Date().toISOString(),
       });
     });

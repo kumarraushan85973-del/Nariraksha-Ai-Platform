@@ -8,10 +8,15 @@ import {
   Square,
   XCircle,
 } from 'lucide-react';
-import React, { useEffect, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { api } from '../services/api';
+import {
+  DEFAULT_SOS_RECORDING_SECONDS,
+  formatDurationSeconds,
+  MAX_SOS_RECORDING_SECONDS,
+} from '../services/evidenceRecorder';
 import { getBrowserLocation } from '../services/locationService';
-import type { EmergencyAlert, TrustedContact } from '../types';
+import type { AdditionalSosRecipient, EmergencyAlert, TrustedContact } from '../types';
 
 export type SosRecordingState = 'idle' | 'starting' | 'recording' | 'saving' | 'saved' | 'error';
 
@@ -20,10 +25,12 @@ export const EmergencyCountdownModal: React.FC<{
   recordingState: SosRecordingState;
   recordingMediaType: 'video_audio' | 'audio_only' | null;
   recordingSeconds: number;
+  maxRecordingSeconds?: number;
   recordingError: string | null;
   recordingStream: MediaStream | null;
   savedEvidencePreviewUrl: string | null;
   onStopAndSaveRecording: () => void;
+  onExtendRecording?: () => void;
   liveLocationActive: boolean;
   liveLocationPings: number;
   liveLocationCoords: { latitude: number; longitude: number; accuracy: number | null; mapsUrl: string } | null;
@@ -39,10 +46,12 @@ export const EmergencyCountdownModal: React.FC<{
   recordingState,
   recordingMediaType,
   recordingSeconds,
+  maxRecordingSeconds = DEFAULT_SOS_RECORDING_SECONDS,
   recordingError,
   recordingStream,
   savedEvidencePreviewUrl,
   onStopAndSaveRecording,
+  onExtendRecording,
   liveLocationActive,
   liveLocationPings,
   liveLocationCoords,
@@ -58,18 +67,32 @@ export const EmergencyCountdownModal: React.FC<{
   const [busy, setBusy] = useState(false);
   const [resolvedAlert, setResolvedAlert] = useState<EmergencyAlert | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [manualPhone, setManualPhone] = useState('');
+  const [manualConsent, setManualConsent] = useState(true);
+  const [additionalRecipients, setAdditionalRecipients] = useState<AdditionalSosRecipient[]>([]);
   const videoRef = useRef<HTMLVideoElement | null>(null);
+  const initializedAlertIdRef = useRef<string | null>(null);
+  const autoConfirmAttemptedRef = useRef<boolean>(false);
 
   useEffect(() => {
     if (!alert) {
+      initializedAlertIdRef.current = null;
+      autoConfirmAttemptedRef.current = false;
       setResolvedAlert(null);
       setError(null);
+      setSecondsLeft(10);
+      setAdditionalRecipients([]);
+      setManualPhone('');
       return;
     }
+    initializedAlertIdRef.current = alert.id;
+    autoConfirmAttemptedRef.current = false;
     setResolvedAlert(null);
     setError(null);
-    setSecondsLeft(alert.countdownSeconds || 10);
-  }, [alert?.id]);
+    setAdditionalRecipients([]);
+    setManualPhone('');
+    setSecondsLeft(Math.max(1, alert.countdownSeconds || 10));
+  }, [alert?.id, alert?.countdownSeconds]);
 
   useEffect(() => {
     if (videoRef.current && recordingStream && recordingMediaType === 'video_audio') {
@@ -77,20 +100,8 @@ export const EmergencyCountdownModal: React.FC<{
     }
   }, [recordingStream, recordingMediaType]);
 
-  useEffect(() => {
-    if (!alert || resolvedAlert || busy) return;
-    if (secondsLeft <= 0) {
-      void handleConfirm();
-      return;
-    }
-    const timer = setTimeout(() => setSecondsLeft((s) => s - 1), 1000);
-    return () => clearTimeout(timer);
-  }, [alert?.id, secondsLeft, resolvedAlert, busy]);
-
-  if (!alert) return null;
-
-  const handleConfirm = async () => {
-    if (busy || resolvedAlert) return;
+  const handleConfirm = useCallback(async () => {
+    if (!alert || busy || resolvedAlert) return;
     setBusy(true);
     setError(null);
     try {
@@ -110,7 +121,8 @@ export const EmergencyCountdownModal: React.FC<{
       const res = await api.confirmEmergency(
         alert.id,
         coords,
-        selectedContactIds.length > 0 ? selectedContactIds : undefined
+        selectedContactIds.length > 0 ? selectedContactIds : undefined,
+        additionalRecipients.length > 0 ? additionalRecipients : undefined
       );
       setResolvedAlert(res.alert);
       onResolved(res.alert);
@@ -119,7 +131,34 @@ export const EmergencyCountdownModal: React.FC<{
     } finally {
       setBusy(false);
     }
-  };
+  }, [alert, busy, resolvedAlert, selectedContactIds, additionalRecipients, onResolved]);
+
+  const handleConfirmRef = useRef(handleConfirm);
+  handleConfirmRef.current = handleConfirm;
+
+  const isResolved = Boolean(resolvedAlert);
+  const activeAlertId = alert?.id ?? null;
+
+  // Run an uninterrupted 1-second interval independent of parent re-renders (mic waveform / recording timer)
+  useEffect(() => {
+    if (!activeAlertId || isResolved || busy) return;
+    const interval = window.setInterval(() => {
+      setSecondsLeft((prev) => Math.max(0, prev - 1));
+    }, 1000);
+    return () => window.clearInterval(interval);
+  }, [activeAlertId, isResolved, busy]);
+
+  // Auto-dispatch once when the initialized countdown reaches 0
+  useEffect(() => {
+    if (!activeAlertId || isResolved || busy) return;
+    if (initializedAlertIdRef.current !== activeAlertId) return;
+    if (secondsLeft <= 0 && !autoConfirmAttemptedRef.current) {
+      autoConfirmAttemptedRef.current = true;
+      void handleConfirmRef.current();
+    }
+  }, [activeAlertId, secondsLeft, isResolved, busy]);
+
+  if (!alert) return null;
 
   const handleCancel = async () => {
     if (busy || resolvedAlert) return;
@@ -200,22 +239,36 @@ export const EmergencyCountdownModal: React.FC<{
                     {recordingState === 'starting' && 'Activating SOS Camera & Audio Recording...'}
                     {recordingState === 'recording' &&
                       (recordingMediaType === 'video_audio'
-                        ? `REC • Camera & Audio Active (${recordingSeconds}s)`
-                        : `REC • Audio-Only Active (${recordingSeconds}s)`)}
+                        ? `REC • Camera & Audio (${formatDurationSeconds(recordingSeconds)} / ${formatDurationSeconds(maxRecordingSeconds)})`
+                        : `REC • Audio-Only (${formatDurationSeconds(recordingSeconds)} / ${formatDurationSeconds(maxRecordingSeconds)})`)}
                     {recordingState === 'saving' && 'Saving SOS evidence recording...'}
                     {recordingState === 'saved' && 'SOS evidence recording saved to alert log'}
                     {recordingState === 'error' && 'Camera/Audio recording unavailable'}
                   </span>
                 </div>
 
-                {recordingState === 'recording' && resolvedAlert && (
-                  <button
-                    type="button"
-                    onClick={onStopAndSaveRecording}
-                    className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-rose-600 hover:bg-rose-500 text-white font-semibold"
-                  >
-                    <Square className="w-3 h-3 fill-current" /> Stop & Save
-                  </button>
+                {recordingState === 'recording' && (
+                  <div className="flex items-center gap-1.5">
+                    {onExtendRecording && maxRecordingSeconds < MAX_SOS_RECORDING_SECONDS && (
+                      <button
+                        type="button"
+                        onClick={onExtendRecording}
+                        className="px-2 py-1 rounded-lg bg-slate-800 hover:bg-slate-700 border border-slate-600 text-slate-100 font-semibold"
+                        title="Extend SOS video/audio recording by 60 seconds"
+                      >
+                        +60s
+                      </button>
+                    )}
+                    {resolvedAlert && (
+                      <button
+                        type="button"
+                        onClick={onStopAndSaveRecording}
+                        className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-rose-600 hover:bg-rose-500 text-white font-semibold"
+                      >
+                        <Square className="w-3 h-3 fill-current" /> Stop & Save
+                      </button>
+                    )}
+                  </div>
                 )}
               </div>
 
@@ -289,7 +342,7 @@ export const EmergencyCountdownModal: React.FC<{
                   <a
                     href={liveLocationCoords.mapsUrl}
                     target="_blank"
-                    rel="noreferrer"
+                    rel="noopener noreferrer"
                     className="text-rose-500 font-semibold hover:underline"
                   >
                     Open Live Google Maps
@@ -331,6 +384,74 @@ export const EmergencyCountdownModal: React.FC<{
                         </button>
                       );
                     })}
+                  </div>
+
+                  {/* Authorized Manual Extra Recipient Entry */}
+                  <div className="pt-2 space-y-1.5">
+                    <span className="text-[11px] font-semibold text-slate-600 dark:text-slate-300 block">
+                      Optional Authorized Extra Recipient (SMS + WhatsApp):
+                    </span>
+                    <div className="flex gap-1.5">
+                      <input
+                        type="tel"
+                        value={manualPhone}
+                        onChange={(e) => setManualPhone(e.target.value)}
+                        placeholder="+919876543210 or +14155552671"
+                        className="flex-1 px-2.5 py-1 rounded-lg bg-white dark:bg-slate-900 border border-slate-300 dark:border-slate-700 text-[11px] font-mono"
+                      />
+                      <button
+                        type="button"
+                        onClick={() => {
+                          const p = manualPhone.trim();
+                          if (!p || !manualConsent) return;
+                          if (!additionalRecipients.some((r) => r.phone === p)) {
+                            setAdditionalRecipients((prev) => [
+                              ...prev,
+                              {
+                                phone: p,
+                                name: 'Manual SOS Recipient',
+                                channels: ['sms', 'whatsapp'],
+                                consentConfirmed: true,
+                              },
+                            ]);
+                          }
+                          setManualPhone('');
+                        }}
+                        className="px-2.5 py-1 rounded-lg bg-slate-900 dark:bg-slate-700 text-white text-[11px] font-semibold"
+                      >
+                        Add
+                      </button>
+                    </div>
+                    <label className="flex items-center gap-1.5 text-[10px] text-slate-600 dark:text-slate-400">
+                      <input
+                        type="checkbox"
+                        checked={manualConsent}
+                        onChange={(e) => setManualConsent(e.target.checked)}
+                      />
+                      Confirm recipient authorization & opt-in consent
+                    </label>
+                    {additionalRecipients.length > 0 && (
+                      <div className="flex flex-wrap gap-1">
+                        {additionalRecipients.map((r) => (
+                          <span
+                            key={r.phone}
+                            className="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-rose-500/15 text-rose-600 dark:text-rose-300 text-[10px] font-mono"
+                          >
+                            {r.phone}
+                            <button
+                              type="button"
+                              onClick={() =>
+                                setAdditionalRecipients((prev) =>
+                                  prev.filter((item) => item.phone !== r.phone)
+                                )
+                              }
+                            >
+                              ×
+                            </button>
+                          </span>
+                        ))}
+                      </div>
+                    )}
                   </div>
                 </div>
               )}
@@ -394,7 +515,7 @@ export const EmergencyCountdownModal: React.FC<{
                       <a
                         href={resolvedAlert.mapsUrl}
                         target="_blank"
-                        rel="noreferrer"
+                        rel="noopener noreferrer"
                         className="text-rose-500 font-semibold shrink-0 hover:underline"
                       >
                         View
@@ -419,8 +540,10 @@ export const EmergencyCountdownModal: React.FC<{
                             </div>
                             <span
                               className={`font-semibold px-2 py-0.5 rounded ${
-                                d.status === 'DELIVERED'
+                                d.status === 'DELIVERED' || d.status === 'READ'
                                   ? 'bg-emerald-500/20 text-emerald-600 dark:text-emerald-300'
+                                  : d.status === 'ACCEPTED' || d.status === 'SENT' || d.status === 'QUEUED'
+                                  ? 'bg-indigo-500/20 text-indigo-600 dark:text-indigo-300'
                                   : d.status === 'SANDBOX_SIMULATED'
                                   ? 'bg-sky-500/20 text-sky-600 dark:text-sky-300'
                                   : d.status === 'NOT_CONFIGURED'
@@ -428,7 +551,11 @@ export const EmergencyCountdownModal: React.FC<{
                                   : 'bg-rose-500/20 text-rose-600 dark:text-rose-300'
                               }`}
                             >
-                              {d.status === 'SANDBOX_SIMULATED' ? 'SIMULATED (TEST MODE)' : d.status}
+                              {d.status === 'SANDBOX_SIMULATED'
+                                ? 'SIMULATED (TEST MODE)'
+                                : d.status === 'ACCEPTED'
+                                ? 'ACCEPTED (AWAITING DELIVERY)'
+                                : d.status}
                             </span>
                           </div>
                           {d.providerMessageId && (

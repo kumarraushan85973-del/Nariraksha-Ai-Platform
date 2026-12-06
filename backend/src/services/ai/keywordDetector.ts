@@ -62,7 +62,8 @@ function normalizeText(input: string): string {
 
 export function detectEmergencyKeywords(
   transcript: string,
-  customKeywords: string[] = []
+  customKeywords: string[] = [],
+  options?: { customKeywordsOnly?: boolean }
 ): KeywordMatchResult {
   const normalized = normalizeText(transcript);
   if (!normalized) {
@@ -75,17 +76,18 @@ export function detectEmergencyKeywords(
     };
   }
 
-  const combinedRules: KeywordRule[] = [
-    ...CORE_EMERGENCY_RULES,
-    ...customKeywords
-      .map((k) => normalizeText(k))
-      .filter((k) => k.length >= 2)
-      .map((phrase) => ({
-        phrase,
-        weight: 0.88,
-        lang: (/[\u0900-\u097F]/.test(phrase) ? 'hi' : 'en') as 'en' | 'hi',
-      })),
-  ];
+  const customRules: KeywordRule[] = customKeywords
+    .map((k) => normalizeText(k))
+    .filter((k) => k.length >= 2)
+    .map((phrase) => ({
+      phrase,
+      weight: 0.9,
+      lang: (/[\u0900-\u097F]/.test(phrase) ? 'hi' : 'en') as 'en' | 'hi',
+    }));
+
+  const combinedRules: KeywordRule[] = options?.customKeywordsOnly
+    ? customRules
+    : [...CORE_EMERGENCY_RULES, ...customRules];
 
   const matched: KeywordRule[] = [];
   for (const rule of combinedRules) {

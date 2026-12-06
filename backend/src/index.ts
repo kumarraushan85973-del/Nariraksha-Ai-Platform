@@ -1,12 +1,16 @@
 import http from 'node:http';
 import { createApp } from './app';
-import { env } from './config/env';
+import { env, validateSecurityConfig } from './config/env';
 import { logger } from './config/logger';
 import { runMigrations } from './db/migrate';
 import { seedDemoData } from './db/seed';
 import { initSocketServer } from './services/socketService';
 
 async function bootstrap() {
+  const { warnings } = validateSecurityConfig();
+  for (const warning of warnings) {
+    logger.warn('security', warning);
+  }
   await runMigrations();
   await seedDemoData();
 

@@ -15,8 +15,32 @@ export interface AuthenticatedRequest extends Request {
 
 export function signAuthToken(payload: AuthPayload): string {
   return jwt.sign(payload, env.jwtSecret, {
+    algorithm: 'HS256',
     expiresIn: env.jwtExpiresIn as jwt.SignOptions['expiresIn'],
   });
+}
+
+export function verifyAuthToken(token: string): AuthPayload {
+  const decoded = jwt.verify(token, env.jwtSecret, {
+    algorithms: ['HS256'],
+  }) as Partial<AuthPayload>;
+
+  if (
+    !decoded ||
+    typeof decoded.userId !== 'string' ||
+    !decoded.userId.trim() ||
+    typeof decoded.email !== 'string' ||
+    !decoded.email.trim()
+  ) {
+    throw new Error('INVALID_TOKEN_PAYLOAD');
+  }
+
+  return {
+    userId: decoded.userId,
+    email: decoded.email,
+    name: typeof decoded.name === 'string' ? decoded.name : 'User',
+    isDemo: Boolean(decoded.isDemo),
+  };
 }
 
 export function requireAuth(req: AuthenticatedRequest, res: Response, next: NextFunction): void {
@@ -30,9 +54,16 @@ export function requireAuth(req: AuthenticatedRequest, res: Response, next: Next
   }
 
   const token = header.slice('Bearer '.length).trim();
+  if (!token) {
+    res.status(401).json({
+      error: 'Authentication required',
+      code: 'AUTH_MISSING_TOKEN',
+    });
+    return;
+  }
+
   try {
-    const decoded = jwt.verify(token, env.jwtSecret) as AuthPayload;
-    req.user = decoded;
+    req.user = verifyAuthToken(token);
     next();
   } catch {
     res.status(401).json({

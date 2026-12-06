@@ -9,6 +9,7 @@ import { AuthProvider, useAuth } from './context/AuthContext';
 import { ThemeProvider } from './context/ThemeContext';
 import { ContactsPage } from './pages/ContactsPage';
 import { DashboardPage } from './pages/DashboardPage';
+import { DirectMessagingPage } from './pages/DirectMessagingPage';
 import { EvidenceVaultPage } from './pages/EvidenceVaultPage';
 import { HistoryAnalyticsPage } from './pages/HistoryAnalyticsPage';
 import { IntegrationsPage } from './pages/IntegrationsPage';
@@ -20,8 +21,14 @@ import {
   createSpeechRecognizer,
   extractAcousticFeatures,
   isSpeechRecognitionSupported,
+  type SpeechRecognizerController,
 } from './services/audioEngine';
-import { type EvidenceSession, startSosEvidenceCapture } from './services/evidenceRecorder';
+import {
+  clampSosRecordingDuration,
+  type EvidenceSession,
+  MAX_SOS_RECORDING_SECONDS,
+  startSosEvidenceCapture,
+} from './services/evidenceRecorder';
 import { startLiveLocationWatch } from './services/locationService';
 import { getSocket } from './services/socket';
 import type {
@@ -53,6 +60,12 @@ const NariRakshaWorkspace: React.FC = () => {
   const [aiProcessing, setAiProcessing] = useState(false);
   const [latestFeatures, setLatestFeatures] = useState<AcousticFeatures | null>(null);
   const [liveEvents, setLiveEvents] = useState<DetectionEvent[]>([]);
+  const [keywordOnlyMode, setKeywordOnlyMode] = useState(true);
+  const [customKeywordsOnly, setCustomKeywordsOnly] = useState(false);
+  const keywordOnlyModeRef = useRef(keywordOnlyMode);
+  keywordOnlyModeRef.current = keywordOnlyMode;
+  const customKeywordsOnlyRef = useRef(customKeywordsOnly);
+  customKeywordsOnlyRef.current = customKeywordsOnly;
   const [activeAlert, setActiveAlert] = useState<EmergencyAlert | null>(null);
   const activeAlertRef = useRef<EmergencyAlert | null>(null);
   activeAlertRef.current = activeAlert;
@@ -61,12 +74,19 @@ const NariRakshaWorkspace: React.FC = () => {
   const [sosRecordingState, setSosRecordingState] = useState<SosRecordingState>('idle');
   const [sosMediaType, setSosMediaType] = useState<'video_audio' | 'audio_only' | null>(null);
   const [sosRecordingSeconds, setSosRecordingSeconds] = useState(0);
+  const [sosRecordingMaxSeconds, setSosRecordingMaxSeconds] = useState(() =>
+    clampSosRecordingDuration(undefined)
+  );
   const [sosRecordingError, setSosRecordingError] = useState<string | null>(null);
   const [sosRecordingStream, setSosRecordingStream] = useState<MediaStream | null>(null);
   const [savedEvidencePreviewUrl, setSavedEvidencePreviewUrl] = useState<string | null>(null);
   const evidenceSessionRef = useRef<EvidenceSession | null>(null);
   const recordingAlertIdRef = useRef<string | null>(null);
   const recordingTimerRef = useRef<number | null>(null);
+  const recordingMaxSecondsRef = useRef<number>(sosRecordingMaxSeconds);
+  recordingMaxSecondsRef.current = sosRecordingMaxSeconds;
+  const savedEvidenceUrlRef = useRef<string | null>(null);
+  savedEvidenceUrlRef.current = savedEvidencePreviewUrl;
 
   // Automatic SOS Live Location Sharing State
   const [liveLocationActive, setLiveLocationActive] = useState(false);
@@ -87,10 +107,18 @@ const NariRakshaWorkspace: React.FC = () => {
   const audioCtxRef = useRef<AudioContext | null>(null);
   const animFrameRef = useRef<number | null>(null);
   const segmentIntervalRef = useRef<number | null>(null);
-  const speechCtrlRef = useRef<{ start: () => void; stop: () => void } | null>(null);
+  const speechCtrlRef = useRef<SpeechRecognizerController | null>(null);
   const sessionIdRef = useRef<string | undefined>(undefined);
-  const transcriptBufferRef = useRef<string>('');
+  const finalTranscriptRef = useRef<string>('');
+  const interimTranscriptRef = useRef<string>('');
   const rollingRmsRef = useRef<number>(0.05);
+  const voiceStartingRef = useRef<boolean>(false);
+  const analyzingSegmentRef = useRef<boolean>(false);
+  const windowPeakRmsRef = useRef<number>(0);
+  const windowPeakTimeRef = useRef<Float32Array<ArrayBuffer> | null>(null);
+  const windowPeakFreqRef = useRef<Uint8Array<ArrayBuffer> | null>(null);
+  const settingsRef = useRef(dashboard?.settings);
+  settingsRef.current = dashboard?.settings;
 
   const refreshDashboard = useCallback(async () => {
     if (!token) return;
@@ -136,7 +164,8 @@ const NariRakshaWorkspace: React.FC = () => {
       setLiveEvents((prev) => [ev, ...prev.filter((item) => item.id !== ev.id)].slice(0, 30));
     };
     const handleEmergency = (alert: EmergencyAlert) => {
-      if (!activeAlertRef.current) {
+      if (!activeAlertRef.current || activeAlertRef.current.status === 'cancelled_false_alarm') {
+        activeAlertRef.current = alert;
         setActiveAlert(alert);
       }
       void refreshDashboard();
@@ -152,6 +181,8 @@ const NariRakshaWorkspace: React.FC = () => {
     socket.on('emergency:confirmed', () => void refreshDashboard());
     socket.on('emergency:cancelled', () => void refreshDashboard());
     socket.on('emergency:evidence', () => void refreshDashboard());
+    socket.on('messaging:batch_created', () => void refreshDashboard());
+    socket.on('messaging:status_updated', () => void refreshDashboard());
     socket.on('emergency:location_trail', (pt: EmergencyLocationPoint) => {
       setLiveLocationTrail((prev) => [pt, ...prev.filter((item) => item.id !== pt.id)].slice(0, 50));
     });
@@ -167,35 +198,73 @@ const NariRakshaWorkspace: React.FC = () => {
       socket.off('emergency:confirmed');
       socket.off('emergency:cancelled');
       socket.off('emergency:evidence');
+      socket.off('messaging:batch_created');
+      socket.off('messaging:status_updated');
       socket.off('emergency:location_trail');
       socket.off('location:updated', handleLocation);
     };
   }, [token, refreshDashboard]);
 
-  const stopVoiceMonitoring = useCallback(async () => {
-    if (animFrameRef.current) cancelAnimationFrame(animFrameRef.current);
-    if (segmentIntervalRef.current) window.clearInterval(segmentIntervalRef.current);
+  const stopVoiceMonitoring = useCallback(async (skipRefresh = false) => {
+    if (animFrameRef.current !== null) {
+      cancelAnimationFrame(animFrameRef.current);
+      animFrameRef.current = null;
+    }
+    if (segmentIntervalRef.current !== null) {
+      window.clearInterval(segmentIntervalRef.current);
+      segmentIntervalRef.current = null;
+    }
     speechCtrlRef.current?.stop();
     speechCtrlRef.current = null;
 
-    streamRef.current?.getTracks().forEach((t) => t.stop());
+    streamRef.current?.getTracks().forEach((t) => {
+      t.onended = null;
+      t.stop();
+    });
     streamRef.current = null;
     if (audioCtxRef.current) {
       await audioCtxRef.current.close().catch(() => {});
       audioCtxRef.current = null;
     }
 
+    finalTranscriptRef.current = '';
+    interimTranscriptRef.current = '';
+    windowPeakRmsRef.current = 0;
+    windowPeakTimeRef.current = null;
+    windowPeakFreqRef.current = null;
+    analyzingSegmentRef.current = false;
+
     setMicActive(false);
     setAudioLevel(0);
+    setWaveform(Array(36).fill(0.05));
+    setLiveTranscript('');
+    setSpeechStatus(
+      isSpeechRecognitionSupported()
+        ? 'Web Speech API ready (Standby)'
+        : 'Web Speech API unavailable (acoustic + manual mode ready)'
+    );
+
+    const activeSessionId = sessionIdRef.current;
+    sessionIdRef.current = undefined;
+    if (!activeSessionId) return;
 
     try {
-      await api.stopVoiceSession(sessionIdRef.current);
-      sessionIdRef.current = undefined;
-      await refreshDashboard();
+      await api.stopVoiceSession(activeSessionId);
+      if (!skipRefresh) {
+        await refreshDashboard();
+      }
     } catch {
       // Ignore cleanup API errors
     }
   }, [refreshDashboard]);
+
+  const revokeSavedPreviewUrl = useCallback(() => {
+    if (savedEvidenceUrlRef.current) {
+      URL.revokeObjectURL(savedEvidenceUrlRef.current);
+      savedEvidenceUrlRef.current = null;
+    }
+    setSavedEvidencePreviewUrl(null);
+  }, []);
 
   const discardSosRecording = useCallback(() => {
     if (recordingTimerRef.current) {
@@ -210,7 +279,8 @@ const NariRakshaWorkspace: React.FC = () => {
     setSosRecordingState('idle');
     setSosMediaType(null);
     setSosRecordingError(null);
-  }, []);
+    revokeSavedPreviewUrl();
+  }, [revokeSavedPreviewUrl]);
 
   const stopAndSaveSosRecording = useCallback(async () => {
     const session = evidenceSessionRef.current;
@@ -240,6 +310,7 @@ const NariRakshaWorkspace: React.FC = () => {
         durationMs: media.durationMs,
       });
 
+      revokeSavedPreviewUrl();
       setSavedEvidencePreviewUrl(media.previewUrl);
       setSosRecordingState('saved');
       await refreshDashboard();
@@ -247,21 +318,35 @@ const NariRakshaWorkspace: React.FC = () => {
       setSosRecordingState('error');
       setSosRecordingError(err instanceof Error ? err.message : 'Failed to save SOS recording');
     }
-  }, [refreshDashboard]);
+  }, [refreshDashboard, revokeSavedPreviewUrl]);
+
+  const extendSosRecording = useCallback((extraSeconds = 60) => {
+    setSosRecordingMaxSeconds((prev) => {
+      const next = Math.min(MAX_SOS_RECORDING_SECONDS, prev + extraSeconds);
+      recordingMaxSecondsRef.current = next;
+      return next;
+    });
+  }, []);
 
   const startAutoSosRecording = useCallback(
     async (alert: EmergencyAlert) => {
       if (!dashboard?.settings.autoRecordSosEvidence) return;
       if (evidenceSessionRef.current || recordingAlertIdRef.current === alert.id) return;
 
+      const configuredMax = clampSosRecordingDuration(
+        dashboard?.settings.sosRecordingDurationSeconds
+      );
+      recordingMaxSecondsRef.current = configuredMax;
+      setSosRecordingMaxSeconds(configuredMax);
+
       recordingAlertIdRef.current = alert.id;
-      setSavedEvidencePreviewUrl(null);
+      revokeSavedPreviewUrl();
       setSosRecordingError(null);
       setSosRecordingSeconds(0);
       setSosRecordingState('starting');
 
       try {
-        const session = await startSosEvidenceCapture();
+        const session = await startSosEvidenceCapture(streamRef.current);
         if (recordingAlertIdRef.current !== alert.id) {
           session.discard();
           return;
@@ -274,7 +359,7 @@ const NariRakshaWorkspace: React.FC = () => {
         recordingTimerRef.current = window.setInterval(() => {
           setSosRecordingSeconds((sec) => {
             const next = sec + 1;
-            if (next >= 45) {
+            if (next >= recordingMaxSecondsRef.current) {
               void stopAndSaveSosRecording();
             }
             return next;
@@ -289,7 +374,12 @@ const NariRakshaWorkspace: React.FC = () => {
         );
       }
     },
-    [dashboard?.settings.autoRecordSosEvidence, stopAndSaveSosRecording]
+    [
+      dashboard?.settings.autoRecordSosEvidence,
+      dashboard?.settings.sosRecordingDurationSeconds,
+      revokeSavedPreviewUrl,
+      stopAndSaveSosRecording,
+    ]
   );
 
   const stopLiveLocationShare = useCallback(() => {
@@ -371,22 +461,30 @@ const NariRakshaWorkspace: React.FC = () => {
     }
   }, [activeAlert, dashboard?.trustedContacts, startAutoSosRecording, startAutoLiveLocation]);
 
+  const stopVoiceRef = useRef(stopVoiceMonitoring);
+  stopVoiceRef.current = stopVoiceMonitoring;
+  const discardSosRef = useRef(discardSosRecording);
+  discardSosRef.current = discardSosRecording;
+  const stopLiveLocationRef = useRef(stopLiveLocationShare);
+  stopLiveLocationRef.current = stopLiveLocationShare;
+
   useEffect(() => {
     return () => {
-      void stopVoiceMonitoring();
-      discardSosRecording();
-      stopLiveLocationShare();
+      void stopVoiceRef.current(true);
+      discardSosRef.current();
+      stopLiveLocationRef.current();
     };
-  }, [stopVoiceMonitoring, discardSosRecording, stopLiveLocationShare]);
+  }, []);
 
   const startVoiceMonitoring = async () => {
-    if (!dashboard) return;
+    if (!dashboard || voiceStartingRef.current || micActive) return;
     if (!navigator.mediaDevices?.getUserMedia) {
       setSpeechStatus('Browser microphone API unavailable. Use Presentation Sound Simulator.');
       setActiveTab('monitor');
       return;
     }
 
+    voiceStartingRef.current = true;
     try {
       const stream = await navigator.mediaDevices.getUserMedia({
         audio: { echoCancellation: true, noiseSuppression: true },
@@ -394,10 +492,20 @@ const NariRakshaWorkspace: React.FC = () => {
       setMicPermission('granted');
       streamRef.current = stream;
 
+      stream.getAudioTracks().forEach((track) => {
+        track.onended = () => {
+          setSpeechStatus('Microphone disconnected; voice monitoring stopped.');
+          void stopVoiceRef.current();
+        };
+      });
+
       const AudioCtx =
         window.AudioContext ||
         (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
       const ctx = new AudioCtx();
+      if (ctx.state === 'suspended') {
+        await ctx.resume();
+      }
       audioCtxRef.current = ctx;
 
       const source = ctx.createMediaStreamSource(stream);
@@ -412,15 +520,19 @@ const NariRakshaWorkspace: React.FC = () => {
       });
       sessionIdRef.current = sessionRes.session.id;
 
+      finalTranscriptRef.current = '';
+      interimTranscriptRef.current = '';
+
       // Start Web Speech Recognition (EN/HI) if supported
       const speechCtrl = createSpeechRecognizer(
         dashboard.settings.preferredLanguage,
         (text, isFinal) => {
           setLiveTranscript(text);
           if (isFinal) {
-            transcriptBufferRef.current = `${transcriptBufferRef.current} ${text}`.trim();
-          } else if (!transcriptBufferRef.current) {
-            transcriptBufferRef.current = text;
+            finalTranscriptRef.current = `${finalTranscriptRef.current} ${text}`.trim();
+            interimTranscriptRef.current = '';
+          } else {
+            interimTranscriptRef.current = text;
           }
         },
         (msg) => setSpeechStatus(msg)
@@ -430,6 +542,9 @@ const NariRakshaWorkspace: React.FC = () => {
 
       const timeDomain = new Float32Array(analyser.fftSize);
       const freqData = new Uint8Array(analyser.frequencyBinCount);
+      windowPeakTimeRef.current = new Float32Array(analyser.fftSize);
+      windowPeakFreqRef.current = new Uint8Array(analyser.frequencyBinCount);
+      windowPeakRmsRef.current = 0;
 
       const renderFrame = () => {
         analyser.getFloatTimeDomainData(timeDomain);
@@ -444,58 +559,105 @@ const NariRakshaWorkspace: React.FC = () => {
           sum += timeDomain[i] * timeDomain[i];
         }
         const rms = Math.sqrt(sum / timeDomain.length);
+        // Track the loudest frame inside the 2.2s window so transient screams/shouts are never missed
+        if (rms > windowPeakRmsRef.current && windowPeakTimeRef.current && windowPeakFreqRef.current) {
+          windowPeakRmsRef.current = rms;
+          windowPeakTimeRef.current.set(timeDomain);
+          analyser.getByteFrequencyData(windowPeakFreqRef.current);
+        }
         setAudioLevel(Math.min(100, Math.round(rms * 260)));
         setWaveform(bars);
         animFrameRef.current = requestAnimationFrame(renderFrame);
       };
       renderFrame();
 
-      // Analyze short 2-second segments locally and send acoustic summary + transcript to backend
+      // Analyze short 2.2-second segments locally and send acoustic summary + transcript to backend
       segmentIntervalRef.current = window.setInterval(async () => {
-        analyser.getFloatTimeDomainData(timeDomain);
-        analyser.getByteFrequencyData(freqData);
+        if (ctx.state === 'suspended') {
+          await ctx.resume().catch(() => {});
+        }
+        speechCtrlRef.current?.ensureRunning();
+
+        if (analyzingSegmentRef.current) return;
+
+        let sampleTime: Float32Array<ArrayBuffer> = timeDomain;
+        let sampleFreq: Uint8Array<ArrayBuffer> = freqData;
+        if (
+          windowPeakRmsRef.current > 0 &&
+          windowPeakTimeRef.current &&
+          windowPeakFreqRef.current
+        ) {
+          sampleTime = windowPeakTimeRef.current;
+          sampleFreq = windowPeakFreqRef.current;
+        } else {
+          analyser.getFloatTimeDomainData(timeDomain);
+          analyser.getByteFrequencyData(freqData);
+        }
+
         const features = extractAcousticFeatures(
-          timeDomain,
-          freqData,
+          sampleTime,
+          sampleFreq,
           ctx.sampleRate,
           rollingRmsRef.current,
-          2000
+          2200
         );
-        rollingRmsRef.current = rollingRmsRef.current * 0.8 + features.rmsEnergy * 0.2;
+        windowPeakRmsRef.current = 0;
+
+        // Keep baseline rolling RMS calibrated to quieter ambient level
+        rollingRmsRef.current =
+          rollingRmsRef.current * 0.8 + Math.min(features.rmsEnergy, 0.25) * 0.2;
         setLatestFeatures(features);
 
-        const spoken = transcriptBufferRef.current.trim();
-        transcriptBufferRef.current = '';
+        const spoken = [finalTranscriptRef.current, interimTranscriptRef.current]
+          .filter(Boolean)
+          .join(' ')
+          .trim();
+        finalTranscriptRef.current = '';
+        interimTranscriptRef.current = '';
 
+        // In Keyword-Only mode, never send empty mic/ambient frames to trigger SOS
+        if (keywordOnlyModeRef.current && !spoken) return;
         // Skip sending quiet ambient frames unless speech was captured
         if (!spoken && features.rmsEnergy < 0.12) return;
 
+        const canTriggerAlert =
+          !activeAlertRef.current || activeAlertRef.current.status === 'cancelled_false_alarm';
+
+        const latestSettings = settingsRef.current;
+        analyzingSegmentRef.current = true;
         setAiProcessing(true);
         try {
           const res = await api.analyzeVoiceSegment({
             sessionId: sessionIdRef.current,
             transcript: spoken,
-            language: dashboard.settings.preferredLanguage,
-            aiProvider: dashboard.settings.activeAiProvider,
-            autoTriggerAlert: !activeAlertRef.current,
+            language: latestSettings?.preferredLanguage || 'bilingual',
+            aiProvider: latestSettings?.activeAiProvider || 'local_fallback',
+            autoTriggerAlert: canTriggerAlert,
+            keywordOnlyMode: keywordOnlyModeRef.current,
+            customKeywordsOnly: customKeywordsOnlyRef.current,
             acousticFeatures: features,
           });
           setLiveEvents((prev) => [res.detection, ...prev].slice(0, 30));
-          if (res.emergencyAlert && !activeAlertRef.current) {
+          if (res.emergencyAlert && canTriggerAlert) {
+            activeAlertRef.current = res.emergencyAlert;
             setActiveAlert(res.emergencyAlert);
           }
         } catch {
           // Resilient against temporary network interruptions
         } finally {
+          analyzingSegmentRef.current = false;
           setAiProcessing(false);
         }
       }, 2200);
 
       setMicActive(true);
     } catch {
+      await stopVoiceRef.current(true);
       setMicPermission('denied');
       setSpeechStatus('Microphone permission denied. Use Sound Simulator or grant permission in browser.');
       setActiveTab('monitor');
+    } finally {
+      voiceStartingRef.current = false;
     }
   };
 
@@ -512,6 +674,38 @@ const NariRakshaWorkspace: React.FC = () => {
       setLoadError(err instanceof Error ? err.message : 'Unable to trigger emergency workflow');
     }
   };
+
+  const handleAlertResolved = useCallback(
+    (updated: EmergencyAlert) => {
+      setActiveAlert((prev) => (prev && prev.id === updated.id ? { ...prev, ...updated } : prev));
+      if (activeAlertRef.current && activeAlertRef.current.id === updated.id) {
+        activeAlertRef.current = { ...activeAlertRef.current, ...updated };
+      }
+
+      if (updated.status === 'cancelled_false_alarm') {
+        discardSosRecording();
+        stopLiveLocationShare();
+        finalTranscriptRef.current = '';
+        interimTranscriptRef.current = '';
+        if (audioCtxRef.current?.state === 'suspended') {
+          void audioCtxRef.current.resume().catch(() => {});
+        }
+        speechCtrlRef.current?.ensureRunning();
+      }
+      void refreshDashboard();
+    },
+    [discardSosRecording, stopLiveLocationShare, refreshDashboard]
+  );
+
+  const handleCloseCountdownModal = useCallback(() => {
+    if (sosRecordingState !== 'recording') {
+      setSosRecordingState('idle');
+      revokeSavedPreviewUrl();
+    }
+    activeAlertRef.current = null;
+    setActiveAlert(null);
+    speechCtrlRef.current?.ensureRunning();
+  }, [sosRecordingState, revokeSavedPreviewUrl]);
 
   if (!user || !token) {
     return <AuthScreen />;
@@ -544,6 +738,7 @@ const NariRakshaWorkspace: React.FC = () => {
       onStopMonitoring={() => void stopVoiceMonitoring()}
       sosRecordingActive={sosRecordingState === 'recording'}
       sosRecordingSeconds={sosRecordingSeconds}
+      sosRecordingMaxSeconds={sosRecordingMaxSeconds}
       onStopSosRecording={() => void stopAndSaveSosRecording()}
       liveLocationActive={liveLocationActive}
       liveLocationPings={liveLocationTrail.length}
@@ -569,6 +764,13 @@ const NariRakshaWorkspace: React.FC = () => {
         />
       )}
 
+      {activeTab === 'messaging' && (
+        <DirectMessagingPage
+          dashboard={dashboard}
+          onRefreshDashboard={refreshDashboard}
+        />
+      )}
+
       {activeTab === 'monitor' && (
         <VoiceMonitorPage
           micActive={micActive}
@@ -581,6 +783,11 @@ const NariRakshaWorkspace: React.FC = () => {
           latestFeatures={latestFeatures}
           liveEvents={liveEvents}
           settings={dashboard.settings}
+          keywordOnlyMode={keywordOnlyMode}
+          onChangeKeywordOnlyMode={setKeywordOnlyMode}
+          customKeywordsOnly={customKeywordsOnly}
+          onChangeCustomKeywordsOnly={setCustomKeywordsOnly}
+          onRefreshSettings={refreshDashboard}
           onStartMonitoring={() => void startVoiceMonitoring()}
           onStopMonitoring={() => void stopVoiceMonitoring()}
           onDetectionResult={(detection, alert) => {
@@ -638,10 +845,12 @@ const NariRakshaWorkspace: React.FC = () => {
         recordingState={sosRecordingState}
         recordingMediaType={sosMediaType}
         recordingSeconds={sosRecordingSeconds}
+        maxRecordingSeconds={sosRecordingMaxSeconds}
         recordingError={sosRecordingError}
         recordingStream={sosRecordingStream}
         savedEvidencePreviewUrl={savedEvidencePreviewUrl}
         onStopAndSaveRecording={() => void stopAndSaveSosRecording()}
+        onExtendRecording={() => extendSosRecording(60)}
         liveLocationActive={liveLocationActive}
         liveLocationPings={liveLocationTrail.length}
         liveLocationCoords={liveLocationCoords}
@@ -655,20 +864,8 @@ const NariRakshaWorkspace: React.FC = () => {
             void api.updateEmergencyGpsRecipients(activeAlert.id, ids).catch(() => {});
           }
         }}
-        onResolved={(updated) => {
-          if (updated.status === 'cancelled_false_alarm') {
-            discardSosRecording();
-            stopLiveLocationShare();
-          }
-          void refreshDashboard();
-        }}
-        onClose={() => {
-          if (sosRecordingState !== 'recording') {
-            setSosRecordingState('idle');
-            setSavedEvidencePreviewUrl(null);
-          }
-          setActiveAlert(null);
-        }}
+        onResolved={handleAlertResolved}
+        onClose={handleCloseCountdownModal}
       />
     </Layout>
   );

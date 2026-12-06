@@ -2,6 +2,7 @@ import { CheckCircle2, FlaskConical, Loader2, Play, XCircle } from 'lucide-react
 import React, { useState } from 'react';
 import { StatusBadge } from '../components/StatusBadge';
 import { api } from '../services/api';
+import { clampSosRecordingDuration, formatDurationSeconds } from '../services/evidenceRecorder';
 import { getBrowserLocation } from '../services/locationService';
 
 interface TestCaseResult {
@@ -20,6 +21,7 @@ const INITIAL_TESTS: TestCaseResult[] = [
   { id: 'cancel', name: '6. Emergency Detect -> False Alarm Cancellation', status: 'idle', detail: 'Pending' },
   { id: 'location', name: '7. Location Retrieval & Google Maps Link', status: 'idle', detail: 'Pending' },
   { id: 'integrations', name: '8. AI Fallback & Sandbox Notification Dispatch', status: 'idle', detail: 'Pending' },
+  { id: 'evidence', name: '9. SOS Video/Audio Recorder & Extended Duration Config', status: 'idle', detail: 'Pending' },
 ];
 
 export const TestingSuitePage: React.FC<{ onRefreshDashboard: () => Promise<void> }> = ({
@@ -236,6 +238,25 @@ export const TestingSuitePage: React.FC<{ onRefreshDashboard: () => Promise<void
       updateOne('integrations', {
         status: 'fail',
         detail: err instanceof Error ? err.message : 'Integration test failed',
+      });
+    }
+
+    // 9. SOS Video/Audio Recorder & Extended Duration Config
+    try {
+      const { settings } = await api.getSettings();
+      const maxDuration = clampSosRecordingDuration(settings.sosRecordingDurationSeconds);
+      const hasMediaRecorder =
+        typeof MediaRecorder !== 'undefined' && Boolean(navigator.mediaDevices?.getUserMedia);
+      updateOne('evidence', {
+        status: hasMediaRecorder ? 'pass' : 'warn',
+        detail: hasMediaRecorder
+          ? `MediaRecorder ready | Configured max SOS recording: ${formatDurationSeconds(maxDuration)} (${maxDuration}s)`
+          : `MediaRecorder unavailable in this context; backend max recording configured to ${formatDurationSeconds(maxDuration)} (${maxDuration}s).`,
+      });
+    } catch (err) {
+      updateOne('evidence', {
+        status: 'fail',
+        detail: err instanceof Error ? err.message : 'Evidence config check failed',
       });
     }
 

@@ -7,6 +7,7 @@ import {
   LogOut,
   MapPin,
   Menu,
+  MessageSquare,
   Mic,
   MicOff,
   Moon,
@@ -24,9 +25,11 @@ import React, { useState } from 'react';
 import { useAuth } from '../context/AuthContext';
 import { useTheme } from '../context/ThemeContext';
 import { StatusBadge } from './StatusBadge';
+import { DEFAULT_SOS_RECORDING_SECONDS, formatDurationSeconds } from '../services/evidenceRecorder';
 
 export type NavTab =
   | 'dashboard'
+  | 'messaging'
   | 'monitor'
   | 'evidence'
   | 'contacts'
@@ -37,6 +40,7 @@ export type NavTab =
 
 const NAV_ITEMS: Array<{ id: NavTab; label: string; icon: React.ComponentType<{ className?: string }> }> = [
   { id: 'dashboard', label: 'Safety Dashboard', icon: LayoutDashboard },
+  { id: 'messaging', label: 'Direct Messaging', icon: MessageSquare },
   { id: 'monitor', label: 'Real-Time Voice AI', icon: Mic },
   { id: 'evidence', label: 'Recorded Evidence', icon: Video },
   { id: 'contacts', label: 'Trusted Contacts', icon: Users },
@@ -53,6 +57,7 @@ export const Layout: React.FC<{
   onStopMonitoring: () => void;
   sosRecordingActive?: boolean;
   sosRecordingSeconds?: number;
+  sosRecordingMaxSeconds?: number;
   onStopSosRecording?: () => void;
   liveLocationActive?: boolean;
   liveLocationPings?: number;
@@ -70,6 +75,7 @@ export const Layout: React.FC<{
   onStopMonitoring,
   sosRecordingActive,
   sosRecordingSeconds = 0,
+  sosRecordingMaxSeconds = DEFAULT_SOS_RECORDING_SECONDS,
   onStopSosRecording,
   liveLocationActive,
   liveLocationPings = 0,
@@ -190,7 +196,7 @@ export const Layout: React.FC<{
                 <div className="flex items-center gap-2">
                   <StatusBadge
                     tone="red"
-                    label={`REC • SOS CAM & AUDIO (${sosRecordingSeconds}s)`}
+                    label={`REC • SOS CAM & AUDIO (${formatDurationSeconds(sosRecordingSeconds)} / ${formatDurationSeconds(sosRecordingMaxSeconds)})`}
                     pulse
                   />
                   {onStopSosRecording && (
@@ -216,7 +222,7 @@ export const Layout: React.FC<{
                     <a
                       href={liveLocationMapsUrl}
                       target="_blank"
-                      rel="noreferrer"
+                      rel="noopener noreferrer"
                       className="px-2.5 py-1 rounded-full bg-emerald-600 text-white text-xs font-bold hover:bg-emerald-500"
                     >
                       Map

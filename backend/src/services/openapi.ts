@@ -167,5 +167,33 @@ export const openApiSpec = {
     '/api/integrations/test': {
       post: { summary: 'Test an AI or notification adapter connectivity safely', responses: { '200': { description: 'Adapter test result' } } },
     },
+    '/api/messaging/send-sms': {
+      post: { summary: 'Send direct SMS to one or multiple international numbers via Twilio, MSG91 DLT, or Vonage', responses: { '200': { description: 'Submission receipts (QUEUED/ACCEPTED/SANDBOX_SIMULATED)' } } },
+    },
+    '/api/messaging/send-whatsapp': {
+      post: { summary: 'Send template-compliant WhatsApp message via Meta Cloud API to dynamically entered number(s)', responses: { '200': { description: 'Submission receipts with Meta wamid' } } },
+    },
+    '/api/messaging/send-both': {
+      post: { summary: 'Send SMS and WhatsApp independently and simultaneously to dynamic recipients', responses: { '200': { description: 'Combined channel dispatch results' } } },
+    },
+    '/api/messaging/send-bulk': {
+      post: { summary: 'Authorized multi-recipient batch dispatch requiring explicit opt-in consent', responses: { '200': { description: 'Batch dispatch summary and message IDs' } } },
+    },
+    '/api/messaging/status/{messageId}': {
+      get: { summary: 'Check current delivery lifecycle status and event timeline for a message', responses: { '200': { description: 'Message status record and delivery events' } } },
+    },
+    '/api/messaging/history': {
+      get: { summary: 'Fetch user messaging history with channel, status, country, and search filters', responses: { '200': { description: 'Messaging history list' } } },
+    },
+    '/api/sos/activate': {
+      post: { summary: 'Activate emergency SOS: dispatches SMS and WhatsApp independently to contacts + optional manual recipients using latest GPS', responses: { '201': { description: 'SOS alert and per-recipient delivery receipts' } } },
+    },
+    '/api/webhooks/sms-status': {
+      post: { summary: 'Receive Twilio / MSG91 / Vonage SMS delivery status callbacks', security: [], responses: { '200': { description: 'Delivery status updated' } } },
+    },
+    '/api/webhooks/whatsapp': {
+      get: { summary: 'Meta WhatsApp Cloud API webhook verification challenge', security: [], responses: { '200': { description: 'Echoed hub.challenge' } } },
+      post: { summary: 'Receive Meta WhatsApp Cloud API delivery/read/failed webhooks (HMAC-SHA256 verified)', security: [], responses: { '200': { description: 'Webhook processed' } } },
+    },
   },
 };

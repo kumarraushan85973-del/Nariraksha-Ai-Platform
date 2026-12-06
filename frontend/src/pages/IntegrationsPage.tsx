@@ -2,6 +2,12 @@ import { Check, Cpu, ExternalLink, Inbox, KeyRound, Play, Plus, RefreshCw, Shiel
 import React, { useEffect, useState } from 'react';
 import { StatusBadge } from '../components/StatusBadge';
 import { api } from '../services/api';
+import {
+  clampSosRecordingDuration,
+  formatDurationSeconds,
+  MAX_SOS_RECORDING_SECONDS,
+  MIN_SOS_RECORDING_SECONDS,
+} from '../services/evidenceRecorder';
 import type {
   AiProviderHealth,
   AiProviderId,
@@ -26,6 +32,9 @@ export const IntegrationsPage: React.FC<{
   );
   const [autoShareLiveLocation, setAutoShareLiveLocation] = useState(
     settings.autoShareLiveLocation ?? true
+  );
+  const [sosRecordingDurationSeconds, setSosRecordingDurationSeconds] = useState(
+    clampSosRecordingDuration(settings.sosRecordingDurationSeconds)
   );
   const [testMode, setTestMode] = useState(settings.testMode);
   const [customKeywords, setCustomKeywords] = useState<string[]>(settings.customKeywords);
@@ -52,6 +61,21 @@ export const IntegrationsPage: React.FC<{
     void loadSandboxInbox();
   }, []);
 
+  useEffect(() => {
+    setThreshold(settings.confidenceThreshold);
+    setCountdown(settings.countdownSeconds);
+    setActiveProvider(settings.activeAiProvider);
+    setLanguage(settings.preferredLanguage);
+    setConsentCloudAudio(settings.consentCloudAudio);
+    setAutoRecordSosEvidence(settings.autoRecordSosEvidence ?? true);
+    setAutoShareLiveLocation(settings.autoShareLiveLocation ?? true);
+    setSosRecordingDurationSeconds(
+      clampSosRecordingDuration(settings.sosRecordingDurationSeconds)
+    );
+    setTestMode(settings.testMode);
+    setCustomKeywords(settings.customKeywords);
+  }, [settings]);
+
   const saveSettings = async (e: React.FormEvent) => {
     e.preventDefault();
     setSaving(true);
@@ -65,6 +89,7 @@ export const IntegrationsPage: React.FC<{
         consentCloudAudio,
         autoRecordSosEvidence,
         autoShareLiveLocation,
+        sosRecordingDurationSeconds,
         testMode,
         customKeywords,
       });
@@ -106,7 +131,7 @@ export const IntegrationsPage: React.FC<{
         <a
           href="/api/docs"
           target="_blank"
-          rel="noreferrer"
+          rel="noopener noreferrer"
           className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl border border-slate-200 dark:border-slate-700 text-xs font-semibold hover:bg-slate-100 dark:hover:bg-slate-800"
         >
           Swagger / OpenAPI Docs <ExternalLink className="w-3.5 h-3.5" />
@@ -175,12 +200,32 @@ export const IntegrationsPage: React.FC<{
             <input
               type="range"
               min="5"
-              max="25"
+              max="30"
               step="1"
               value={countdown}
               onChange={(e) => setCountdown(Number(e.target.value))}
               className="w-full accent-rose-600 mt-2"
             />
+          </div>
+        </div>
+
+        <div className="max-w-md">
+          <label className="block text-xs text-slate-500 mb-1">
+            SOS Video / Audio Recording Duration ({formatDurationSeconds(sosRecordingDurationSeconds)} • {sosRecordingDurationSeconds}s)
+          </label>
+          <input
+            type="range"
+            min={MIN_SOS_RECORDING_SECONDS}
+            max={MAX_SOS_RECORDING_SECONDS}
+            step={30}
+            value={sosRecordingDurationSeconds}
+            onChange={(e) => setSosRecordingDurationSeconds(Number(e.target.value))}
+            className="w-full accent-rose-600 mt-1"
+          />
+          <div className="flex justify-between text-[10px] text-slate-400 mt-0.5">
+            <span>30s</span>
+            <span>3:00 (Default)</span>
+            <span>10:00 (Max)</span>
           </div>
         </div>
 
@@ -424,7 +469,7 @@ export const IntegrationsPage: React.FC<{
                 </div>
                 <p className="text-slate-700 dark:text-slate-200">{item.message}</p>
                 {item.mapsUrl && (
-                  <a href={item.mapsUrl} target="_blank" rel="noreferrer" className="text-rose-500 hover:underline font-semibold">
+                  <a href={item.mapsUrl} target="_blank" rel="noopener noreferrer" className="text-rose-500 hover:underline font-semibold">
                     Open Maps Link
                   </a>
                 )}

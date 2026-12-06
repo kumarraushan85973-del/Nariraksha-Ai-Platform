@@ -4,6 +4,7 @@ import { env } from '../config/env';
 import { getDb } from '../db';
 import { type AuthenticatedRequest, requireAuth } from '../middleware/auth';
 import { emitToUser } from '../services/socketService';
+import { timingSafeEqualStrings } from '../utils/security';
 
 const router = Router();
 
@@ -16,12 +17,15 @@ router.post('/webhook', async (req, res, next) => {
   try {
     const providedSecret = String(req.headers['x-nariraksha-secret'] || '');
     const secretConfigured = Boolean(env.alertWebhookSecret);
-    const secretVerified = !secretConfigured || providedSecret === env.alertWebhookSecret;
-
-    if (secretConfigured && !secretVerified) {
+    if (secretConfigured && !timingSafeEqualStrings(providedSecret, env.alertWebhookSecret)) {
       res.status(401).json({ error: 'Invalid X-NariRaksha-Secret header', code: 'INVALID_WEBHOOK_SECRET' });
       return;
     }
+    if (!secretConfigured && env.nodeEnv === 'production') {
+      res.status(401).json({ error: 'Webhook secret must be configured in production', code: 'WEBHOOK_SECRET_REQUIRED' });
+      return;
+    }
+    const secretVerified = secretConfigured || env.nodeEnv !== 'production';
 
     const body = (req.body || {}) as {
       contact?: { id?: string; name?: string; relationship?: string };
@@ -96,7 +100,9 @@ router.get('/inbox', requireAuth, async (req: AuthenticatedRequest, res, next) =
       secret_verified: boolean | number;
       received_at: string;
     }>(
-      'SELECT * FROM sandbox_inbox WHERE user_id = $1 OR user_id IS NULL ORDER BY received_at DESC LIMIT 50',
+      env.nodeEnv === 'production'
+        ? 'SELECT * FROM sandbox_inbox WHERE user_id = $1 ORDER BY received_at DESC LIMIT 50'
+        : 'SELECT * FROM sandbox_inbox WHERE user_id = $1 OR user_id IS NULL ORDER BY received_at DESC LIMIT 50',
       [req.user!.userId]
     );
 
@@ -122,9 +128,12 @@ router.get('/inbox', requireAuth, async (req: AuthenticatedRequest, res, next) =
 router.delete('/inbox', requireAuth, async (req: AuthenticatedRequest, res, next) => {
   try {
     const db = getDb();
-    await db.query('DELETE FROM sandbox_inbox WHERE user_id = $1 OR user_id IS NULL', [
-      req.user!.userId,
-    ]);
+    await db.query(
+      env.nodeEnv === 'production'
+        ? 'DELETE FROM sandbox_inbox WHERE user_id = $1'
+        : 'DELETE FROM sandbox_inbox WHERE user_id = $1 OR user_id IS NULL',
+      [req.user!.userId]
+    );
     res.json({ cleared: true });
   } catch (err) {
     next(err);

@@ -24,6 +24,22 @@ export function errorHandler(err: unknown, req: Request, res: Response, _next: N
     return;
   }
 
+  const httpErr = err as { status?: number; statusCode?: number; type?: string; message?: string };
+  const status = httpErr?.statusCode || httpErr?.status;
+  if (typeof status === 'number' && status >= 400 && status < 500) {
+    const code =
+      httpErr.type === 'entity.too.large'
+        ? 'PAYLOAD_TOO_LARGE'
+        : httpErr.type === 'entity.parse.failed'
+        ? 'INVALID_JSON'
+        : 'BAD_REQUEST';
+    res.status(status).json({
+      error: httpErr.message || 'Invalid request',
+      code,
+    });
+    return;
+  }
+
   const message = err instanceof Error ? err.message : 'Internal server error';
   logger.error('http', `Unhandled error on ${req.method} ${req.originalUrl}`, { message });
 

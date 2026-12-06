@@ -29,8 +29,9 @@ export async function seedDemoData(db: DbAdapter = getDb()): Promise<void> {
   await db.query(
     `INSERT INTO user_settings (
       user_id, custom_keywords_json, confidence_threshold, countdown_seconds,
-      active_ai_provider, consent_cloud_audio, test_mode, preferred_language
-    ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8)`,
+      active_ai_provider, consent_cloud_audio, sos_recording_duration_seconds,
+      test_mode, preferred_language
+    ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)`,
     [
       userId,
       JSON.stringify(['leave me alone', 'chhodo mujhe', 'follow kar raha hai']),
@@ -38,6 +39,7 @@ export async function seedDemoData(db: DbAdapter = getDb()): Promise<void> {
       env.defaultCountdownSeconds,
       env.activeAiProvider,
       false,
+      env.defaultSosRecordingSeconds,
       env.prototypeTestMode,
       'bilingual',
     ]

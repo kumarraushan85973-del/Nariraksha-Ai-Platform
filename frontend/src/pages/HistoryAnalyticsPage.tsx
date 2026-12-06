@@ -1,5 +1,5 @@
 import { Film, Mic, Play, Search } from 'lucide-react';
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import {
   Bar,
   BarChart,
@@ -14,6 +14,7 @@ import {
 } from 'recharts';
 import { StatusBadge } from '../components/StatusBadge';
 import { api } from '../services/api';
+import { formatDurationSeconds } from '../services/evidenceRecorder';
 import type { DashboardPayload, EmergencyEvidence } from '../types';
 
 const COLORS = ['#e11d48', '#f59e0b', '#6366f1', '#10b981', '#64748b'];
@@ -22,6 +23,14 @@ const EvidenceClipCard: React.FC<{ item: EmergencyEvidence }> = ({ item }) => {
   const [blobUrl, setBlobUrl] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
+
+  useEffect(() => {
+    return () => {
+      if (blobUrl) {
+        URL.revokeObjectURL(blobUrl);
+      }
+    };
+  }, [blobUrl]);
 
   const loadClip = async () => {
     setLoading(true);
@@ -46,7 +55,8 @@ const EvidenceClipCard: React.FC<{ item: EmergencyEvidence }> = ({ item }) => {
             <Mic className="w-3.5 h-3.5 text-indigo-500" />
           )}
           {item.mediaType === 'video_audio' ? 'SOS Camera + Audio Clip' : 'SOS Audio Clip'} (
-          {Math.max(1, Math.round(item.durationMs / 1000))}s • {Math.round(item.sizeBytes / 1024)} KB)
+          {formatDurationSeconds(Math.max(1, Math.round(item.durationMs / 1000)))} •{' '}
+          {Math.round(item.sizeBytes / 1024)} KB)
         </span>
         {!blobUrl && (
           <button
@@ -273,7 +283,7 @@ export const HistoryAnalyticsPage: React.FC<{
               <div className="text-xs text-slate-500 flex flex-wrap gap-4">
                 <span>Triggered: {new Date(a.triggeredAt).toLocaleString()}</span>
                 {a.mapsUrl && (
-                  <a href={a.mapsUrl} target="_blank" rel="noreferrer" className="text-rose-500 hover:underline">
+                  <a href={a.mapsUrl} target="_blank" rel="noopener noreferrer" className="text-rose-500 hover:underline">
                     Google Maps Link
                   </a>
                 )}

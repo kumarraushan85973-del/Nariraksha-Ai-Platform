@@ -41,23 +41,55 @@ export function isSpeechRecognitionSupported(): boolean {
   return Boolean(w.SpeechRecognition || w.webkitSpeechRecognition);
 }
 
+export interface SpeechRecognizerController {
+  start: () => void;
+  stop: () => void;
+  ensureRunning: () => void;
+}
+
 export function createSpeechRecognizer(
   language: 'en' | 'hi' | 'bilingual',
   onTranscript: (text: string, isFinal: boolean) => void,
   onStatus: (msg: string) => void
-): { start: () => void; stop: () => void } | null {
+): SpeechRecognizerController | null {
   const w = window as unknown as Record<string, new () => SpeechRecognitionInstance>;
   const SpeechRec = w.SpeechRecognition || w.webkitSpeechRecognition;
   if (!SpeechRec) return null;
 
   let active = false;
+  let running = false;
+  let restartTimer: number | null = null;
+  let permissionDenied = false;
+  let lastErrorDelayMs = 250;
   let currentLang = language === 'hi' ? 'hi-IN' : 'en-IN';
   const rec = new SpeechRec();
   rec.continuous = true;
   rec.interimResults = true;
   rec.lang = currentLang;
 
+  const scheduleRestart = (delayMs: number) => {
+    if (!active || permissionDenied) return;
+    if (restartTimer !== null) {
+      window.clearTimeout(restartTimer);
+    }
+    restartTimer = window.setTimeout(() => {
+      restartTimer = null;
+      if (!active || permissionDenied || running) return;
+      if (language === 'bilingual') {
+        currentLang = currentLang === 'en-IN' ? 'hi-IN' : 'en-IN';
+        rec.lang = currentLang;
+      }
+      try {
+        rec.start();
+        running = true;
+      } catch {
+        // Already started or transitional state
+      }
+    }, delayMs);
+  };
+
   rec.onresult = (event) => {
+    lastErrorDelayMs = 250;
     let combined = '';
     let isFinal = false;
     for (let i = event.resultIndex; i < event.results.length; i++) {
@@ -71,35 +103,56 @@ export function createSpeechRecognizer(
   };
 
   rec.onerror = (ev) => {
-    onStatus(`Speech recognition notice: ${ev.error}`);
+    if (ev.error === 'not-allowed' || ev.error === 'service-not-allowed') {
+      permissionDenied = true;
+      active = false;
+      running = false;
+      onStatus(`Speech recognition blocked (${ev.error}); acoustic distress monitoring active.`);
+      return;
+    }
+    if (ev.error === 'audio-capture' || ev.error === 'network') {
+      lastErrorDelayMs = 1000;
+      onStatus(`Speech recognition reconnecting (${ev.error})...`);
+      return;
+    }
+    if (ev.error !== 'no-speech' && ev.error !== 'aborted') {
+      onStatus(`Speech recognition notice: ${ev.error}`);
+    }
   };
 
   rec.onend = () => {
-    if (active) {
-      if (language === 'bilingual') {
-        currentLang = currentLang === 'en-IN' ? 'hi-IN' : 'en-IN';
-        rec.lang = currentLang;
-      }
-      try {
-        rec.start();
-      } catch {
-        // Ignore rapid restart errors
-      }
-    }
+    running = false;
+    if (!active || permissionDenied) return;
+    const delay = lastErrorDelayMs;
+    lastErrorDelayMs = 250;
+    scheduleRestart(delay);
   };
 
   return {
     start: () => {
       active = true;
+      permissionDenied = false;
+      lastErrorDelayMs = 250;
+      if (running) return;
       try {
         rec.start();
+        running = true;
         onStatus(`Speech recognition active (${currentLang})`);
       } catch {
-        onStatus('Speech recognition already running');
+        onStatus(`Speech recognition listening (${currentLang})`);
       }
+    },
+    ensureRunning: () => {
+      if (!active || permissionDenied || running) return;
+      scheduleRestart(150);
     },
     stop: () => {
       active = false;
+      running = false;
+      if (restartTimer !== null) {
+        window.clearTimeout(restartTimer);
+        restartTimer = null;
+      }
       try {
         rec.stop();
       } catch {
