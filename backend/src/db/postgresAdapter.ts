@@ -1,5 +1,18 @@
 import { Pool } from 'pg';
-import type { DbAdapter, DbQueryResult } from './types';
+import { logger } from '../config/logger';
+import type { DbAdapter, DbQueryExecutor, DbQueryResult } from './types';
+
+function logPostgresError(operation: string, sql: string, err: unknown): void {
+  const pgErr = err as { code?: string; constraint?: string; table?: string; message?: string };
+  const snippet = sql.trim().replace(/\s+/g, ' ').slice(0, 140);
+  logger.error('db.postgres', `PostgreSQL ${operation} failed`, {
+    code: pgErr?.code,
+    constraint: pgErr?.constraint,
+    table: pgErr?.table,
+    message: pgErr?.message || String(err),
+    sqlSnippet: snippet,
+  });
+}
 
 export class PostgresAdapter implements DbAdapter {
   public readonly client = 'postgres' as const;
@@ -10,15 +23,54 @@ export class PostgresAdapter implements DbAdapter {
   }
 
   async query<T = Record<string, unknown>>(sql: string, params: unknown[] = []): Promise<DbQueryResult<T>> {
-    const result = await this.pool.query(sql, params);
-    return {
-      rows: result.rows as T[],
-      rowCount: result.rowCount ?? result.rows.length,
-    };
+    try {
+      const result = await this.pool.query(sql, params);
+      return {
+        rows: result.rows as T[],
+        rowCount: result.rowCount ?? result.rows.length,
+      };
+    } catch (err) {
+      logPostgresError('query', sql, err);
+      throw err;
+    }
   }
 
   async exec(sql: string): Promise<void> {
-    await this.pool.query(sql);
+    try {
+      await this.pool.query(sql);
+    } catch (err) {
+      logPostgresError('exec', sql, err);
+      throw err;
+    }
+  }
+
+  async transaction<T>(fn: (tx: DbQueryExecutor) => Promise<T>): Promise<T> {
+    const client = await this.pool.connect();
+    try {
+      await client.query('BEGIN');
+      const tx: DbQueryExecutor = {
+        client: this.client,
+        query: async <R = Record<string, unknown>>(sql: string, params: unknown[] = []) => {
+          const result = await client.query(sql, params);
+          return {
+            rows: result.rows as R[],
+            rowCount: result.rowCount ?? result.rows.length,
+          };
+        },
+        exec: async (sql: string) => {
+          await client.query(sql);
+        },
+      };
+      const out = await fn(tx);
+      await client.query('COMMIT');
+      return out;
+    } catch (err) {
+      await client.query('ROLLBACK').catch(() => {});
+      logPostgresError('transaction', 'ROLLBACK', err);
+      throw err;
+    } finally {
+      client.release();
+    }
   }
 
   async close(): Promise<void> {

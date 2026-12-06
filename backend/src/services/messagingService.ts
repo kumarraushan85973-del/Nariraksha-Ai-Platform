@@ -10,6 +10,7 @@ import {
   type MessagingMessageType,
 } from '../models/Message';
 import {
+  assertUserExists,
   computeAlertDispatchStatus,
   getLatestLocation,
   getUserSettings,
@@ -444,6 +445,7 @@ export async function sendDirectBoth(
 
 export async function activateSosMessaging(input: ActivateSosMessagingInput) {
   const db = getDb();
+  await assertUserExists(input.userId);
 
   // Prevent accidental duplicate SOS activations within 5 seconds
   if (!input.force) {

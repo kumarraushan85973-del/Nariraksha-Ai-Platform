@@ -5,7 +5,7 @@ import { z } from 'zod';
 import { env } from '../config/env';
 import { logger } from '../config/logger';
 import { getDb } from '../db';
-import { signAuthToken } from '../middleware/auth';
+import { type AuthenticatedRequest, requireAuth, signAuthToken } from '../middleware/auth';
 import { authRateLimiter } from '../middleware/rateLimiter';
 import { validateBody } from '../middleware/validate';
 
@@ -39,29 +39,31 @@ router.post('/register', authRateLimiter, validateBody(registerSchema), async (r
     const userId = uuidv4();
     const passwordHash = await bcrypt.hash(password, 10);
 
-    await db.query(
-      'INSERT INTO users (id, name, email, password_hash, role, is_demo) VALUES ($1, $2, $3, $4, $5, $6)',
-      [userId, name, email, passwordHash, 'user', false]
-    );
+    await db.transaction(async (tx) => {
+      await tx.query(
+        'INSERT INTO users (id, name, email, password_hash, role, is_demo) VALUES ($1, $2, $3, $4, $5, $6)',
+        [userId, name, email, passwordHash, 'user', false]
+      );
 
-    await db.query(
-      `INSERT INTO user_settings (
-        user_id, custom_keywords_json, confidence_threshold, countdown_seconds,
-        active_ai_provider, consent_cloud_audio, sos_recording_duration_seconds,
-        test_mode, preferred_language
-      ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)`,
-      [
-        userId,
-        JSON.stringify([]),
-        env.defaultConfidenceThreshold,
-        env.defaultCountdownSeconds,
-        env.activeAiProvider,
-        false,
-        env.defaultSosRecordingSeconds,
-        env.prototypeTestMode,
-        'bilingual',
-      ]
-    );
+      await tx.query(
+        `INSERT INTO user_settings (
+          user_id, custom_keywords_json, confidence_threshold, countdown_seconds,
+          active_ai_provider, consent_cloud_audio, sos_recording_duration_seconds,
+          test_mode, preferred_language
+        ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)`,
+        [
+          userId,
+          JSON.stringify([]),
+          env.defaultConfidenceThreshold,
+          env.defaultCountdownSeconds,
+          env.activeAiProvider,
+          false,
+          env.defaultSosRecordingSeconds,
+          env.prototypeTestMode,
+          'bilingual',
+        ]
+      );
+    });
 
     const token = signAuthToken({ userId, email, name, isDemo: false });
     logger.info('auth', 'User registered', { userId, email });
@@ -73,6 +75,18 @@ router.post('/register', authRateLimiter, validateBody(registerSchema), async (r
   } catch (err) {
     next(err);
   }
+});
+
+router.get('/me', requireAuth, (req: AuthenticatedRequest, res) => {
+  const user = req.user!;
+  res.json({
+    user: {
+      id: user.userId,
+      name: user.name,
+      email: user.email,
+      isDemo: user.isDemo,
+    },
+  });
 });
 
 router.post('/login', authRateLimiter, validateBody(loginSchema), async (req, res, next) => {

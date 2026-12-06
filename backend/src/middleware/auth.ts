@@ -1,6 +1,8 @@
 import type { NextFunction, Request, Response } from 'express';
 import jwt from 'jsonwebtoken';
 import { env } from '../config/env';
+import { logger } from '../config/logger';
+import { getDb } from '../db';
 
 export interface AuthPayload {
   userId: string;
@@ -43,7 +45,33 @@ export function verifyAuthToken(token: string): AuthPayload {
   };
 }
 
-export function requireAuth(req: AuthenticatedRequest, res: Response, next: NextFunction): void {
+export async function findActiveUserById(userId: string): Promise<AuthPayload | null> {
+  const db = getDb();
+  const userRes = await db.query<{
+    id: string;
+    email: string;
+    name: string;
+    is_demo: boolean | number;
+  }>('SELECT id, email, name, is_demo FROM users WHERE id = $1 LIMIT 1', [userId]);
+
+  if (userRes.rows.length === 0) {
+    return null;
+  }
+
+  const row = userRes.rows[0];
+  return {
+    userId: row.id,
+    email: row.email,
+    name: row.name,
+    isDemo: Boolean(row.is_demo),
+  };
+}
+
+export async function requireAuth(
+  req: AuthenticatedRequest,
+  res: Response,
+  next: NextFunction
+): Promise<void> {
   const header = req.headers.authorization;
   if (!header || !header.startsWith('Bearer ')) {
     res.status(401).json({
@@ -62,13 +90,35 @@ export function requireAuth(req: AuthenticatedRequest, res: Response, next: Next
     return;
   }
 
+  let decoded: AuthPayload;
   try {
-    req.user = verifyAuthToken(token);
-    next();
+    decoded = verifyAuthToken(token);
   } catch {
     res.status(401).json({
       error: 'Invalid or expired authentication token',
       code: 'AUTH_INVALID_TOKEN',
     });
+    return;
+  }
+
+  try {
+    const activeUser = await findActiveUserById(decoded.userId);
+    if (!activeUser) {
+      logger.warn('auth', 'Rejected valid JWT whose userId does not exist in users table', {
+        userId: decoded.userId,
+        method: req.method,
+        path: req.originalUrl,
+      });
+      res.status(401).json({
+        error: 'Your session is no longer valid because the user account does not exist in the current database. Please sign in again.',
+        code: 'AUTH_USER_NOT_FOUND',
+      });
+      return;
+    }
+
+    req.user = activeUser;
+    next();
+  } catch (err) {
+    next(err);
   }
 }

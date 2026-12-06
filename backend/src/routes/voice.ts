@@ -1,6 +1,7 @@
 import { Router } from 'express';
 import { v4 as uuidv4 } from 'uuid';
 import { z } from 'zod';
+import { logger } from '../config/logger';
 import { getDb } from '../db';
 import { type AuthenticatedRequest, requireAuth } from '../middleware/auth';
 import { validateBody } from '../middleware/validate';
@@ -75,6 +76,13 @@ router.post('/session/start', requireAuth, validateBody(startSessionSchema), asy
       startedAt,
     };
 
+    logger.info('voice', 'Started voice monitoring session', {
+      userId,
+      sessionId,
+      aiProvider,
+      language: body.language,
+    });
+
     emitToUser(userId, 'voice:session', session);
     res.status(201).json({ session });
   } catch (err) {
@@ -139,13 +147,19 @@ router.post('/analyze', requireAuth, validateBody(analyzeSchema), async (req: Au
     const createdAt = new Date().toISOString();
 
     let validSessionId: string | null = null;
-    if (body.sessionId) {
+    const requestedSessionId = typeof body.sessionId === 'string' ? body.sessionId.trim() : '';
+    if (requestedSessionId) {
       const sessionCheck = await db.query<{ id: string }>(
         'SELECT id FROM voice_sessions WHERE id = $1 AND user_id = $2',
-        [body.sessionId, userId]
+        [requestedSessionId, userId]
       );
       if (sessionCheck.rows.length > 0) {
-        validSessionId = body.sessionId;
+        validSessionId = sessionCheck.rows[0].id;
+      } else {
+        logger.warn('voice', 'Ignoring unknown or cross-user sessionId in /api/voice/analyze', {
+          userId,
+          requestedSessionId,
+        });
       }
     }
 
@@ -175,6 +189,7 @@ router.post('/analyze', requireAuth, validateBody(analyzeSchema), async (req: Au
 
     const detectionEvent = {
       id: eventId,
+      sessionId: validSessionId,
       ...analysis,
       createdAt,
     };

@@ -2,7 +2,7 @@ import type { Server as HttpServer } from 'node:http';
 import { Server as SocketIOServer } from 'socket.io';
 import { env } from '../config/env';
 import { logger } from '../config/logger';
-import { type AuthPayload, verifyAuthToken } from '../middleware/auth';
+import { type AuthPayload, findActiveUserById, verifyAuthToken } from '../middleware/auth';
 
 let io: SocketIOServer | null = null;
 
@@ -15,7 +15,7 @@ export function initSocketServer(httpServer: HttpServer): SocketIOServer {
     },
   });
 
-  io.use((socket, next) => {
+  io.use(async (socket, next) => {
     const authHeader = socket.handshake.headers.authorization;
     const bearerToken =
       typeof authHeader === 'string' && authHeader.startsWith('Bearer ')
@@ -30,11 +30,23 @@ export function initSocketServer(httpServer: HttpServer): SocketIOServer {
       return next(new Error('AUTH_REQUIRED'));
     }
 
+    let decoded: AuthPayload;
     try {
-      socket.data.user = verifyAuthToken(token);
-      return next();
+      decoded = verifyAuthToken(token);
     } catch {
       return next(new Error('AUTH_INVALID'));
+    }
+
+    try {
+      const activeUser = await findActiveUserById(decoded.userId);
+      if (!activeUser) {
+        logger.warn('socket', 'Rejected socket auth for missing userId', { userId: decoded.userId });
+        return next(new Error('AUTH_USER_NOT_FOUND'));
+      }
+      socket.data.user = activeUser;
+      return next();
+    } catch {
+      return next(new Error('AUTH_CHECK_FAILED'));
     }
   });
 

@@ -243,28 +243,59 @@ router.put('/settings', requireAuth, validateBody(settingsUpdateSchema), async (
     };
 
     const db = getDb();
-    await db.query(
-      `UPDATE user_settings
-       SET custom_keywords_json = $1, confidence_threshold = $2, countdown_seconds = $3,
-           active_ai_provider = $4, consent_cloud_audio = $5, auto_record_sos_evidence = $6,
-           auto_share_live_location = $7, sos_recording_duration_seconds = $8,
-           test_mode = $9, preferred_language = $10, updated_at = $11
-       WHERE user_id = $12`,
-      [
-        JSON.stringify(nextSettings.customKeywords),
-        nextSettings.confidenceThreshold,
-        nextSettings.countdownSeconds,
-        nextSettings.activeAiProvider,
-        nextSettings.consentCloudAudio,
-        nextSettings.autoRecordSosEvidence,
-        nextSettings.autoShareLiveLocation,
-        nextSettings.sosRecordingDurationSeconds,
-        nextSettings.testMode,
-        nextSettings.preferredLanguage,
-        new Date().toISOString(),
-        userId,
-      ]
+    const now = new Date().toISOString();
+    const existingSettings = await db.query<{ user_id: string }>(
+      'SELECT user_id FROM user_settings WHERE user_id = $1 LIMIT 1',
+      [userId]
     );
+
+    if (existingSettings.rows.length === 0) {
+      await db.query(
+        `INSERT INTO user_settings (
+          user_id, custom_keywords_json, confidence_threshold, countdown_seconds,
+          active_ai_provider, consent_cloud_audio, auto_record_sos_evidence,
+          auto_share_live_location, sos_recording_duration_seconds,
+          test_mode, preferred_language, updated_at
+        ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12)`,
+        [
+          userId,
+          JSON.stringify(nextSettings.customKeywords),
+          nextSettings.confidenceThreshold,
+          nextSettings.countdownSeconds,
+          nextSettings.activeAiProvider,
+          nextSettings.consentCloudAudio,
+          nextSettings.autoRecordSosEvidence,
+          nextSettings.autoShareLiveLocation,
+          nextSettings.sosRecordingDurationSeconds,
+          nextSettings.testMode,
+          nextSettings.preferredLanguage,
+          now,
+        ]
+      );
+    } else {
+      await db.query(
+        `UPDATE user_settings
+         SET custom_keywords_json = $1, confidence_threshold = $2, countdown_seconds = $3,
+             active_ai_provider = $4, consent_cloud_audio = $5, auto_record_sos_evidence = $6,
+             auto_share_live_location = $7, sos_recording_duration_seconds = $8,
+             test_mode = $9, preferred_language = $10, updated_at = $11
+         WHERE user_id = $12`,
+        [
+          JSON.stringify(nextSettings.customKeywords),
+          nextSettings.confidenceThreshold,
+          nextSettings.countdownSeconds,
+          nextSettings.activeAiProvider,
+          nextSettings.consentCloudAudio,
+          nextSettings.autoRecordSosEvidence,
+          nextSettings.autoShareLiveLocation,
+          nextSettings.sosRecordingDurationSeconds,
+          nextSettings.testMode,
+          nextSettings.preferredLanguage,
+          now,
+          userId,
+        ]
+      );
+    }
 
     res.json({ settings: { userId, ...nextSettings } });
   } catch (err) {

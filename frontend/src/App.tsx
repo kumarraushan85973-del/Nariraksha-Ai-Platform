@@ -16,7 +16,7 @@ import { IntegrationsPage } from './pages/IntegrationsPage';
 import { LocationPage } from './pages/LocationPage';
 import { TestingSuitePage } from './pages/TestingSuitePage';
 import { VoiceMonitorPage } from './pages/VoiceMonitorPage';
-import { api } from './services/api';
+import { ApiError, api } from './services/api';
 import {
   createSpeechRecognizer,
   extractAcousticFeatures,
@@ -642,7 +642,10 @@ const NariRakshaWorkspace: React.FC = () => {
             activeAlertRef.current = res.emergencyAlert;
             setActiveAlert(res.emergencyAlert);
           }
-        } catch {
+        } catch (err) {
+          if (err instanceof ApiError && err.status === 401) {
+            void stopVoiceRef.current(true);
+          }
           // Resilient against temporary network interruptions
         } finally {
           analyzingSegmentRef.current = false;

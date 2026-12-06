@@ -1,5 +1,7 @@
 import { v4 as uuidv4 } from 'uuid';
+import { logger } from '../config/logger';
 import { getDb } from '../db';
+import { AppError } from '../middleware/errorHandler';
 
 export type MessagingChannel = 'sms' | 'whatsapp';
 
@@ -159,6 +161,33 @@ function mapMessageRow(row: RawMessageRow): MessageRecord {
 export const MessageModel = {
   async create(input: CreateMessageInput): Promise<MessageRecord> {
     const db = getDb();
+    const userCheck = await db.query<{ id: string }>(
+      'SELECT id FROM users WHERE id = $1 LIMIT 1',
+      [input.userId]
+    );
+    if (userCheck.rows.length === 0) {
+      throw new AppError(
+        'User account not found for message record',
+        401,
+        'AUTH_USER_NOT_FOUND'
+      );
+    }
+
+    let validAlertId: string | null = input.alertId ?? null;
+    if (validAlertId) {
+      const alertCheck = await db.query<{ id: string }>(
+        'SELECT id FROM emergency_alerts WHERE id = $1 AND user_id = $2 LIMIT 1',
+        [validAlertId, input.userId]
+      );
+      if (alertCheck.rows.length === 0) {
+        logger.warn('messaging', 'Clearing missing or cross-user alertId before inserting message', {
+          userId: input.userId,
+          alertId: validAlertId,
+        });
+        validAlertId = null;
+      }
+    }
+
     const id = input.id || uuidv4();
     const now = new Date().toISOString();
     const source: StatusEventSource = input.testMode ? 'sandbox' : 'api';
@@ -194,7 +223,7 @@ export const MessageModel = {
       [
         id,
         input.userId,
-        input.alertId ?? null,
+        validAlertId,
         input.batchId,
         input.channel,
         input.provider,
