@@ -1,11 +1,18 @@
-import { Check, Cpu, ExternalLink, KeyRound, Play, Plus, ShieldCheck, X } from 'lucide-react';
-import React, { useState } from 'react';
+import { Check, Cpu, ExternalLink, Inbox, KeyRound, Play, Plus, RefreshCw, ShieldCheck, Trash2, X } from 'lucide-react';
+import React, { useEffect, useState } from 'react';
 import { StatusBadge } from '../components/StatusBadge';
 import { api } from '../services/api';
+import {
+  clampSosRecordingDuration,
+  formatDurationSeconds,
+  MAX_SOS_RECORDING_SECONDS,
+  MIN_SOS_RECORDING_SECONDS,
+} from '../services/evidenceRecorder';
 import type {
   AiProviderHealth,
   AiProviderId,
   NotificationProviderHealth,
+  SandboxInboxItem,
   UserSettings,
 } from '../types';
 
@@ -26,12 +33,48 @@ export const IntegrationsPage: React.FC<{
   const [autoShareLiveLocation, setAutoShareLiveLocation] = useState(
     settings.autoShareLiveLocation ?? true
   );
+  const [sosRecordingDurationSeconds, setSosRecordingDurationSeconds] = useState(
+    clampSosRecordingDuration(settings.sosRecordingDurationSeconds)
+  );
   const [testMode, setTestMode] = useState(settings.testMode);
   const [customKeywords, setCustomKeywords] = useState<string[]>(settings.customKeywords);
   const [newKeyword, setNewKeyword] = useState('');
   const [saving, setSaving] = useState(false);
   const [testOutput, setTestOutput] = useState<string | null>(null);
   const [saveMsg, setSaveMsg] = useState<string | null>(null);
+  const [sandboxItems, setSandboxItems] = useState<SandboxInboxItem[]>([]);
+  const [loadingInbox, setLoadingInbox] = useState(false);
+
+  const loadSandboxInbox = async () => {
+    setLoadingInbox(true);
+    try {
+      const res = await api.getSandboxInbox();
+      setSandboxItems(res.items);
+    } catch {
+      // ignore fetch notice
+    } finally {
+      setLoadingInbox(false);
+    }
+  };
+
+  useEffect(() => {
+    void loadSandboxInbox();
+  }, []);
+
+  useEffect(() => {
+    setThreshold(settings.confidenceThreshold);
+    setCountdown(settings.countdownSeconds);
+    setActiveProvider(settings.activeAiProvider);
+    setLanguage(settings.preferredLanguage);
+    setConsentCloudAudio(settings.consentCloudAudio);
+    setAutoRecordSosEvidence(settings.autoRecordSosEvidence ?? true);
+    setAutoShareLiveLocation(settings.autoShareLiveLocation ?? true);
+    setSosRecordingDurationSeconds(
+      clampSosRecordingDuration(settings.sosRecordingDurationSeconds)
+    );
+    setTestMode(settings.testMode);
+    setCustomKeywords(settings.customKeywords);
+  }, [settings]);
 
   const saveSettings = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -46,6 +89,7 @@ export const IntegrationsPage: React.FC<{
         consentCloudAudio,
         autoRecordSosEvidence,
         autoShareLiveLocation,
+        sosRecordingDurationSeconds,
         testMode,
         customKeywords,
       });
@@ -87,7 +131,7 @@ export const IntegrationsPage: React.FC<{
         <a
           href="/api/docs"
           target="_blank"
-          rel="noreferrer"
+          rel="noopener noreferrer"
           className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl border border-slate-200 dark:border-slate-700 text-xs font-semibold hover:bg-slate-100 dark:hover:bg-slate-800"
         >
           Swagger / OpenAPI Docs <ExternalLink className="w-3.5 h-3.5" />
@@ -156,12 +200,32 @@ export const IntegrationsPage: React.FC<{
             <input
               type="range"
               min="5"
-              max="25"
+              max="30"
               step="1"
               value={countdown}
               onChange={(e) => setCountdown(Number(e.target.value))}
               className="w-full accent-rose-600 mt-2"
             />
+          </div>
+        </div>
+
+        <div className="max-w-md">
+          <label className="block text-xs text-slate-500 mb-1">
+            SOS Video / Audio Recording Duration ({formatDurationSeconds(sosRecordingDurationSeconds)} • {sosRecordingDurationSeconds}s)
+          </label>
+          <input
+            type="range"
+            min={MIN_SOS_RECORDING_SECONDS}
+            max={MAX_SOS_RECORDING_SECONDS}
+            step={30}
+            value={sosRecordingDurationSeconds}
+            onChange={(e) => setSosRecordingDurationSeconds(Number(e.target.value))}
+            className="w-full accent-rose-600 mt-1"
+          />
+          <div className="flex justify-between text-[10px] text-slate-400 mt-0.5">
+            <span>30s</span>
+            <span>3:00 (Default)</span>
+            <span>10:00 (Max)</span>
           </div>
         </div>
 
@@ -250,9 +314,9 @@ export const IntegrationsPage: React.FC<{
               className="mt-0.5 rounded text-rose-600"
             />
             <div>
-              <span className="font-bold block">Prototype Test Mode (Recommended for Demos)</span>
+              <span className="font-bold block">Prototype Dry-Run Mode (Uncheck for Actual Sandbox / Live Adapters)</span>
               <span className="text-slate-500">
-                Simulates alert dispatch in sandbox and never contacts real emergency services or paid SMS gateways.
+                When unchecked, alerts execute real HTTP requests through your configured Twilio, WhatsApp, Resend Email, and Webhook sandbox adapters.
               </span>
             </div>
           </label>
@@ -352,6 +416,68 @@ export const IntegrationsPage: React.FC<{
           {testOutput}
         </div>
       )}
+
+      {/* Built-In Sandbox Webhook Receiver Inbox */}
+      <div className="rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 p-5 space-y-3">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div>
+            <h3 className="font-display font-bold text-base flex items-center gap-2">
+              <Inbox className="w-4 h-4 text-emerald-500" /> Actual Sandbox Webhook Receiver Inbox
+            </h3>
+            <p className="text-xs text-slate-500">
+              Point <code className="font-mono">ALERT_WEBHOOK_URL=http://localhost:5000/api/sandbox/webhook</code> in <code className="font-mono">backend/.env</code> (or use your external webhook.site URL) to inspect delivered HTTP payloads.
+            </p>
+          </div>
+          <div className="flex items-center gap-2">
+            <button
+              type="button"
+              disabled={loadingInbox}
+              onClick={() => void loadSandboxInbox()}
+              className="px-3 py-1.5 rounded-lg border border-slate-200 dark:border-slate-700 text-xs font-semibold flex items-center gap-1"
+            >
+              <RefreshCw className="w-3.5 h-3.5" /> Refresh
+            </button>
+            <button
+              type="button"
+              onClick={async () => {
+                await api.clearSandboxInbox();
+                setSandboxItems([]);
+              }}
+              className="px-3 py-1.5 rounded-lg border border-rose-500/30 text-rose-500 text-xs font-semibold flex items-center gap-1"
+            >
+              <Trash2 className="w-3.5 h-3.5" /> Clear
+            </button>
+          </div>
+        </div>
+
+        {sandboxItems.length === 0 ? (
+          <p className="text-xs text-slate-500">
+            No payloads received on the local <code className="font-mono">/api/sandbox/webhook</code> receiver yet.
+          </p>
+        ) : (
+          <div className="space-y-2 max-h-64 overflow-y-auto">
+            {sandboxItems.map((item) => (
+              <div
+                key={item.id}
+                className="p-3 rounded-xl bg-slate-50 dark:bg-slate-800/60 border border-slate-200 dark:border-slate-700 text-xs space-y-1"
+              >
+                <div className="flex items-center justify-between gap-2">
+                  <span className="font-bold">
+                    {item.contactName} • {item.channel.toUpperCase()}
+                  </span>
+                  <span className="text-slate-500">{new Date(item.receivedAt).toLocaleString()}</span>
+                </div>
+                <p className="text-slate-700 dark:text-slate-200">{item.message}</p>
+                {item.mapsUrl && (
+                  <a href={item.mapsUrl} target="_blank" rel="noopener noreferrer" className="text-rose-500 hover:underline font-semibold">
+                    Open Maps Link
+                  </a>
+                )}
+              </div>
+            ))}
+          </div>
+        )}
+      </div>
     </div>
   );
 };

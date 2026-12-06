@@ -19,6 +19,7 @@ const settingsUpdateSchema = z.object({
   consentCloudAudio: z.boolean().optional(),
   autoRecordSosEvidence: z.boolean().optional(),
   autoShareLiveLocation: z.boolean().optional(),
+  sosRecordingDurationSeconds: z.number().int().min(30).max(600).optional(),
   testMode: z.boolean().optional(),
   preferredLanguage: z.enum(['en', 'hi', 'bilingual']).optional(),
 });
@@ -84,6 +85,7 @@ router.get('/dashboard', requireAuth, async (req: AuthenticatedRequest, res, nex
       relationship: c.relationship,
       preferredMethod: c.preferred_method,
       isTestContact: Boolean(c.is_test_contact),
+      shareLiveGps: c.share_live_gps === undefined ? true : Boolean(c.share_live_gps),
       createdAt: c.created_at,
     }));
 
@@ -234,6 +236,8 @@ router.put('/settings', requireAuth, validateBody(settingsUpdateSchema), async (
       consentCloudAudio: updates.consentCloudAudio ?? current.consentCloudAudio,
       autoRecordSosEvidence: updates.autoRecordSosEvidence ?? current.autoRecordSosEvidence,
       autoShareLiveLocation: updates.autoShareLiveLocation ?? current.autoShareLiveLocation,
+      sosRecordingDurationSeconds:
+        updates.sosRecordingDurationSeconds ?? current.sosRecordingDurationSeconds,
       testMode: updates.testMode ?? current.testMode,
       preferredLanguage: updates.preferredLanguage ?? current.preferredLanguage,
     };
@@ -243,8 +247,9 @@ router.put('/settings', requireAuth, validateBody(settingsUpdateSchema), async (
       `UPDATE user_settings
        SET custom_keywords_json = $1, confidence_threshold = $2, countdown_seconds = $3,
            active_ai_provider = $4, consent_cloud_audio = $5, auto_record_sos_evidence = $6,
-           auto_share_live_location = $7, test_mode = $8, preferred_language = $9, updated_at = $10
-       WHERE user_id = $11`,
+           auto_share_live_location = $7, sos_recording_duration_seconds = $8,
+           test_mode = $9, preferred_language = $10, updated_at = $11
+       WHERE user_id = $12`,
       [
         JSON.stringify(nextSettings.customKeywords),
         nextSettings.confidenceThreshold,
@@ -253,6 +258,7 @@ router.put('/settings', requireAuth, validateBody(settingsUpdateSchema), async (
         nextSettings.consentCloudAudio,
         nextSettings.autoRecordSosEvidence,
         nextSettings.autoShareLiveLocation,
+        nextSettings.sosRecordingDurationSeconds,
         nextSettings.testMode,
         nextSettings.preferredLanguage,
         new Date().toISOString(),

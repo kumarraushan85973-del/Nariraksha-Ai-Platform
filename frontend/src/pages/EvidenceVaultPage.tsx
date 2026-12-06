@@ -1,7 +1,8 @@
 import { Download, ExternalLink, Film, Mic, Play, Search, Trash2, Video } from 'lucide-react';
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import { StatusBadge } from '../components/StatusBadge';
 import { api } from '../services/api';
+import { formatDurationSeconds } from '../services/evidenceRecorder';
 import type { EmergencyEvidence } from '../types';
 
 const VaultMediaCard: React.FC<{
@@ -12,6 +13,14 @@ const VaultMediaCard: React.FC<{
   const [loading, setLoading] = useState(false);
   const [deleting, setDeleting] = useState(false);
   const [error, setError] = useState<string | null>(null);
+
+  useEffect(() => {
+    return () => {
+      if (blobUrl) {
+        URL.revokeObjectURL(blobUrl);
+      }
+    };
+  }, [blobUrl]);
 
   const ensureLoaded = async (): Promise<string | null> => {
     if (blobUrl) return blobUrl;
@@ -86,7 +95,9 @@ const VaultMediaCard: React.FC<{
         <div className="grid grid-cols-3 gap-2 text-xs">
           <div className="p-2 rounded-lg bg-slate-50 dark:bg-slate-800/60">
             <span className="text-slate-500 block text-[10px]">Duration</span>
-            <span className="font-semibold">{Math.max(1, Math.round(item.durationMs / 1000))}s</span>
+            <span className="font-semibold">
+              {formatDurationSeconds(Math.max(1, Math.round(item.durationMs / 1000)))}
+            </span>
           </div>
           <div className="p-2 rounded-lg bg-slate-50 dark:bg-slate-800/60">
             <span className="text-slate-500 block text-[10px]">Size</span>
@@ -140,7 +151,7 @@ const VaultMediaCard: React.FC<{
             <a
               href={item.mapsUrl}
               target="_blank"
-              rel="noreferrer"
+              rel="noopener noreferrer"
               className="inline-flex items-center gap-1 text-rose-500 font-semibold hover:underline"
             >
               Location <ExternalLink className="w-3 h-3" />

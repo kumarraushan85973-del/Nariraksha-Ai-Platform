@@ -8,6 +8,7 @@ import { aiOrchestrator } from '../services/ai/aiOrchestrator';
 import type { AiProviderId } from '../services/ai/types';
 import { createEmergencyAlert, getUserSettings } from '../services/emergencyService';
 import { emitToUser } from '../services/socketService';
+import { parseBoundedLimit } from '../utils/security';
 
 const router = Router();
 
@@ -27,6 +28,8 @@ const analyzeSchema = z.object({
   language: z.enum(['en', 'hi', 'bilingual']).optional(),
   aiProvider: z.enum(['local_fallback', 'gemini', 'openai', 'custom_http']).optional(),
   autoTriggerAlert: z.boolean().default(true),
+  keywordOnlyMode: z.boolean().optional(),
+  customKeywordsOnly: z.boolean().optional(),
   audioBase64Wav: z.string().max(2_000_000).optional(),
   acousticFeatures: z.object({
     rmsEnergy: z.number().min(0).max(1),
@@ -128,10 +131,23 @@ router.post('/analyze', requireAuth, validateBody(analyzeSchema), async (req: Au
       preferredProvider,
       consentCloudAudio: settings.consentCloudAudio,
       audioBase64Wav,
+      keywordOnlyMode: body.keywordOnlyMode,
+      customKeywordsOnly: body.customKeywordsOnly,
     });
 
     const eventId = uuidv4();
     const createdAt = new Date().toISOString();
+
+    let validSessionId: string | null = null;
+    if (body.sessionId) {
+      const sessionCheck = await db.query<{ id: string }>(
+        'SELECT id FROM voice_sessions WHERE id = $1 AND user_id = $2',
+        [body.sessionId, userId]
+      );
+      if (sessionCheck.rows.length > 0) {
+        validSessionId = body.sessionId;
+      }
+    }
 
     await db.query(
       `INSERT INTO detection_events (
@@ -142,7 +158,7 @@ router.post('/analyze', requireAuth, validateBody(analyzeSchema), async (req: Au
       [
         eventId,
         userId,
-        body.sessionId || null,
+        validSessionId,
         analysis.transcriptUsed,
         analysis.detectedKeyword,
         analysis.soundCategory,
@@ -191,7 +207,7 @@ router.get('/history', requireAuth, async (req: AuthenticatedRequest, res, next)
   try {
     const userId = req.user!.userId;
     const db = getDb();
-    const limit = Math.min(100, Number(req.query.limit || 50));
+    const limit = parseBoundedLimit(req.query.limit, 50, 100);
     const category = typeof req.query.category === 'string' ? req.query.category : undefined;
     const search = typeof req.query.q === 'string' ? req.query.q.trim().toLowerCase() : undefined;
 

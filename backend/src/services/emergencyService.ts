@@ -1,9 +1,67 @@
 import { v4 as uuidv4 } from 'uuid';
+import { env } from '../config/env';
 import { logger } from '../config/logger';
 import { getDb } from '../db';
+import { MessageModel } from '../models/Message';
 import { notificationService } from './notifications/notificationService';
-import type { NotificationChannel, NotificationContact } from './notifications/types';
+import type { NotificationChannel, NotificationContact, NotificationDeliveryResult } from './notifications/types';
+import { sendGlobalSms } from './smsService';
 import { emitToUser } from './socketService';
+import { sendTemplateViaWhatsAppCloud } from './whatsappService';
+
+const DISPATCH_SUCCESS_STATUSES = new Set([
+  'QUEUED',
+  'ACCEPTED',
+  'SENT',
+  'DELIVERED',
+  'READ',
+  'SANDBOX_SIMULATED',
+]);
+
+export function computeAlertDispatchStatus(
+  deliveries: Array<{ status: string }>
+): 'confirmed_dispatched' | 'dispatch_partial_failure' | 'dispatch_failed' {
+  if (deliveries.length === 0) {
+    return 'confirmed_dispatched';
+  }
+  const succeeded = deliveries.filter((d) => DISPATCH_SUCCESS_STATUSES.has(d.status)).length;
+  if (succeeded === 0) return 'dispatch_failed';
+  if (succeeded < deliveries.length) return 'dispatch_partial_failure';
+  return 'confirmed_dispatched';
+}
+
+export async function insertAlertDelivery(params: {
+  alertId: string;
+  contactId: string | null;
+  contactName: string;
+  channel: string;
+  provider: string;
+  status: string;
+  providerMessageId: string | null;
+  errorMessage: string | null;
+  attemptedAt: string;
+}): Promise<string> {
+  const db = getDb();
+  const deliveryId = uuidv4();
+  await db.query(
+    `INSERT INTO alert_deliveries (
+      id, alert_id, contact_id, contact_name, channel, provider, status, provider_message_id, error_message, attempted_at
+    ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)`,
+    [
+      deliveryId,
+      params.alertId,
+      params.contactId,
+      params.contactName,
+      params.channel,
+      params.provider,
+      params.status,
+      params.providerMessageId,
+      params.errorMessage,
+      params.attemptedAt,
+    ]
+  );
+  return deliveryId;
+}
 
 export interface EmergencyTriggerInput {
   userId: string;
@@ -17,6 +75,7 @@ export interface EmergencyTriggerInput {
   testMode?: boolean;
   latitude?: number | null;
   longitude?: number | null;
+  liveGpsContactIds?: string[];
 }
 
 export async function getUserSettings(userId: string) {
@@ -30,6 +89,7 @@ export async function getUserSettings(userId: string) {
     consent_cloud_audio: boolean | number;
     auto_record_sos_evidence?: boolean | number;
     auto_share_live_location?: boolean | number;
+    sos_recording_duration_seconds?: number;
     test_mode: boolean | number;
     preferred_language: string;
     updated_at: string;
@@ -45,6 +105,7 @@ export async function getUserSettings(userId: string) {
       consentCloudAudio: false,
       autoRecordSosEvidence: true,
       autoShareLiveLocation: true,
+      sosRecordingDurationSeconds: env.defaultSosRecordingSeconds,
       testMode: true,
       preferredLanguage: 'bilingual' as const,
     };
@@ -58,6 +119,12 @@ export async function getUserSettings(userId: string) {
     customKeywords = [];
   }
 
+  const rawDuration = Number(row.sos_recording_duration_seconds);
+  const sosRecordingDurationSeconds =
+    Number.isFinite(rawDuration) && rawDuration >= 30 && rawDuration <= 600
+      ? Math.round(rawDuration)
+      : env.defaultSosRecordingSeconds;
+
   return {
     userId: row.user_id,
     customKeywords,
@@ -69,6 +136,7 @@ export async function getUserSettings(userId: string) {
       row.auto_record_sos_evidence === undefined ? true : Boolean(row.auto_record_sos_evidence),
     autoShareLiveLocation:
       row.auto_share_live_location === undefined ? true : Boolean(row.auto_share_live_location),
+    sosRecordingDurationSeconds,
     testMode: Boolean(row.test_mode),
     preferredLanguage: row.preferred_language as 'en' | 'hi' | 'bilingual',
   };
@@ -118,11 +186,24 @@ export async function createEmergencyAlert(input: EmergencyTriggerInput) {
   const alertId = uuidv4();
   const triggeredAt = new Date().toISOString();
 
+  let liveGpsContactIds = input.liveGpsContactIds;
+  if (!liveGpsContactIds) {
+    const gpsContactsRes = await db.query<{ id: string; share_live_gps: boolean | number }>(
+      'SELECT id, share_live_gps FROM trusted_contacts WHERE user_id = $1',
+      [input.userId]
+    );
+    const preferred = gpsContactsRes.rows
+      .filter((c) => c.share_live_gps === undefined || Boolean(c.share_live_gps))
+      .map((c) => c.id);
+    liveGpsContactIds = preferred.length > 0 ? preferred : gpsContactsRes.rows.map((c) => c.id);
+  }
+
   await db.query(
     `INSERT INTO emergency_alerts (
       id, user_id, detection_event_id, trigger_type, detected_keyword, sound_category,
-      confidence, status, countdown_seconds, test_mode, latitude, longitude, maps_url, triggered_at
-    ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14)`,
+      confidence, status, countdown_seconds, test_mode, latitude, longitude, maps_url,
+      live_gps_contact_ids_json, triggered_at
+    ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15)`,
     [
       alertId,
       input.userId,
@@ -137,6 +218,7 @@ export async function createEmergencyAlert(input: EmergencyTriggerInput) {
       latitude,
       longitude,
       mapsUrl,
+      JSON.stringify(liveGpsContactIds),
       triggeredAt,
     ]
   );
@@ -155,6 +237,7 @@ export async function createEmergencyAlert(input: EmergencyTriggerInput) {
     latitude,
     longitude,
     mapsUrl,
+    liveGpsContactIds,
     triggeredAt,
   };
 
@@ -169,12 +252,22 @@ export async function createEmergencyAlert(input: EmergencyTriggerInput) {
   return alertRecord;
 }
 
+export interface AdditionalSosRecipient {
+  phone: string;
+  countryCode?: string;
+  name?: string | null;
+  channels?: Array<'sms' | 'whatsapp'>;
+  consentConfirmed: boolean;
+}
+
 export async function confirmEmergencyAlert(
   userId: string,
   userName: string,
   alertId: string,
   overrideLat?: number,
-  overrideLng?: number
+  overrideLng?: number,
+  overrideContactIds?: string[],
+  additionalRecipients?: AdditionalSosRecipient[]
 ) {
   const db = getDb();
   const alertRes = await db.query<{
@@ -188,6 +281,7 @@ export async function confirmEmergencyAlert(
     latitude: number | null;
     longitude: number | null;
     maps_url: string | null;
+    live_gps_contact_ids_json?: string;
     triggered_at: string;
   }>('SELECT * FROM emergency_alerts WHERE id = $1 AND user_id = $2', [alertId, userId]);
 
@@ -215,11 +309,25 @@ export async function confirmEmergencyAlert(
     email: string;
     preferred_method: NotificationChannel;
     is_test_contact: boolean | number;
-  }>('SELECT id, name, phone, email, preferred_method, is_test_contact FROM trusted_contacts WHERE user_id = $1', [
-    userId,
-  ]);
+    share_live_gps?: boolean | number;
+  }>(
+    'SELECT id, name, phone, email, preferred_method, is_test_contact, share_live_gps FROM trusted_contacts WHERE user_id = $1',
+    [userId]
+  );
 
-  const contacts: NotificationContact[] = contactsRes.rows.map((c) => ({
+  let selectedIds = overrideContactIds;
+  if (!selectedIds) {
+    try {
+      const parsed = JSON.parse(alert.live_gps_contact_ids_json || '[]') as string[];
+      if (Array.isArray(parsed) && parsed.length > 0) {
+        selectedIds = parsed;
+      }
+    } catch {
+      selectedIds = undefined;
+    }
+  }
+
+  const allContacts: NotificationContact[] = contactsRes.rows.map((c) => ({
     id: c.id,
     name: c.name,
     phone: c.phone,
@@ -228,8 +336,13 @@ export async function confirmEmergencyAlert(
     isTestContact: Boolean(c.is_test_contact),
   }));
 
+  const contacts =
+    selectedIds && selectedIds.length > 0
+      ? allContacts.filter((c) => selectedIds!.includes(c.id))
+      : allContacts;
+
   const testMode = Boolean(alert.test_mode);
-  const deliveries = await notificationService.dispatchBatch(contacts, {
+  const deliveries: NotificationDeliveryResult[] = await notificationService.dispatchBatch(contacts, {
     alertId: alert.id,
     userName,
     detectedKeyword: alert.detected_keyword,
@@ -242,45 +355,164 @@ export async function confirmEmergencyAlert(
     testMode,
   });
 
-  for (const d of deliveries) {
-    await db.query(
-      `INSERT INTO alert_deliveries (
-        id, alert_id, contact_id, contact_name, channel, provider, status, provider_message_id, error_message, attempted_at
-      ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)`,
-      [
-        uuidv4(),
-        alert.id,
-        d.contactId,
-        d.contactName,
-        d.channel,
-        d.provider,
-        d.status,
-        d.providerMessageId,
-        d.errorMessage,
-        d.attemptedAt,
-      ]
+  // Also dispatch to any authorized manually entered SOS recipients (SMS / WhatsApp independently)
+  if (additionalRecipients && additionalRecipients.length > 0) {
+    const batchId = uuidv4();
+    const locationText = mapsUrl || 'Location unavailable';
+    const smsManual = additionalRecipients.filter(
+      (r) => r.consentConfirmed && (!r.channels || r.channels.includes('sms'))
     );
-  }
+    const waManual = additionalRecipients.filter(
+      (r) => r.consentConfirmed && (!r.channels || r.channels.includes('whatsapp'))
+    );
 
-  let finalStatus: 'confirmed_dispatched' | 'dispatch_partial_failure' | 'dispatch_failed' =
-    'confirmed_dispatched';
-  if (deliveries.length > 0) {
-    const succeeded = deliveries.filter(
-      (d) => d.status === 'DELIVERED' || d.status === 'SANDBOX_SIMULATED'
-    ).length;
-    if (succeeded === 0) {
-      finalStatus = 'dispatch_failed';
-    } else if (succeeded < deliveries.length) {
-      finalStatus = 'dispatch_partial_failure';
+    const [smsRes, waRes] = await Promise.allSettled([
+      smsManual.length > 0
+        ? sendGlobalSms({
+            recipients: smsManual.map((r) => ({
+              phone: r.phone,
+              countryCode: r.countryCode,
+              name: r.name || 'Manual SOS Recipient',
+            })),
+            payload: {
+              messageType: 'SOS',
+              userName,
+              location: locationText,
+              timestamp: alert.triggered_at,
+            },
+            testMode,
+          })
+        : Promise.resolve([]),
+      waManual.length > 0
+        ? sendTemplateViaWhatsAppCloud({
+            recipients: waManual.map((r) => ({
+              phone: r.phone,
+              countryCode: r.countryCode,
+              name: r.name || 'Manual SOS Recipient',
+              consentConfirmed: r.consentConfirmed,
+            })),
+            template: {
+              messageType: 'SOS',
+              userName,
+              location: locationText,
+              timestamp: alert.triggered_at,
+            },
+            testMode,
+            defaultConsentConfirmed: true,
+          })
+        : Promise.resolve([]),
+    ]);
+
+    if (smsRes.status === 'fulfilled') {
+      for (const item of smsRes.value) {
+        const attemptedAt = new Date().toISOString();
+        await MessageModel.create({
+          userId,
+          alertId: alert.id,
+          batchId,
+          channel: 'sms',
+          provider: item.provider,
+          messageType: 'SOS',
+          recipientPhone: item.recipientPhone,
+          countryCode: item.countryCode,
+          dialingCode: item.dialingCode,
+          recipientName: item.recipientName,
+          templateId: item.templateId,
+          templateVariables: item.templateVariables,
+          renderedPreview: item.renderedPreview,
+          consentConfirmed: true,
+          testMode,
+          status: item.status,
+          providerMessageId: item.providerMessageId,
+          providerStatusRaw: item.providerStatusRaw,
+          errorMessage: item.errorMessage,
+          retryCount: item.retryCount,
+        });
+        deliveries.push({
+          contactId: null,
+          contactName: item.recipientName || item.recipientPhone,
+          channel: 'sms',
+          provider: item.provider,
+          status: item.status,
+          providerMessageId: item.providerMessageId,
+          errorMessage: item.errorMessage,
+          attemptedAt,
+        });
+      }
+    }
+
+    if (waRes.status === 'fulfilled') {
+      for (const item of waRes.value) {
+        const attemptedAt = new Date().toISOString();
+        await MessageModel.create({
+          userId,
+          alertId: alert.id,
+          batchId,
+          channel: 'whatsapp',
+          provider: item.provider,
+          messageType: 'SOS',
+          recipientPhone: item.recipientPhone,
+          countryCode: item.countryCode,
+          dialingCode: item.dialingCode,
+          recipientName: item.recipientName,
+          templateId: item.templateId,
+          templateVariables: item.templateVariables,
+          renderedPreview: item.renderedPreview,
+          consentConfirmed: true,
+          testMode,
+          status: item.status,
+          providerMessageId: item.providerMessageId,
+          providerStatusRaw: item.providerStatusRaw,
+          errorMessage: item.errorMessage,
+          retryCount: item.retryCount,
+        });
+        deliveries.push({
+          contactId: null,
+          contactName: item.recipientName || item.recipientPhone,
+          channel: 'whatsapp',
+          provider: item.provider,
+          status: item.status,
+          providerMessageId: item.providerMessageId,
+          errorMessage: item.errorMessage,
+          attemptedAt,
+        });
+      }
     }
   }
 
+  for (const d of deliveries) {
+    await insertAlertDelivery({
+      alertId: alert.id,
+      contactId: d.contactId,
+      contactName: d.contactName,
+      channel: d.channel,
+      provider: d.provider,
+      status: d.status,
+      providerMessageId: d.providerMessageId,
+      errorMessage: d.errorMessage,
+      attemptedAt: d.attemptedAt,
+    });
+  }
+
+  const finalStatus = computeAlertDispatchStatus(deliveries);
+
   const resolvedAt = new Date().toISOString();
+  const finalRecipientIds = contacts.map((c) => c.id);
   await db.query(
     `UPDATE emergency_alerts
-     SET status = $1, latitude = $2, longitude = $3, maps_url = $4, resolved_at = $5
-     WHERE id = $6 AND user_id = $7`,
-    [finalStatus, latitude, longitude, mapsUrl, resolvedAt, alert.id, userId]
+     SET status = $1, latitude = $2, longitude = $3, maps_url = $4,
+         live_gps_contact_ids_json = $5, resolved_at = $6
+     WHERE id = $7 AND user_id = $8`,
+    [
+      finalStatus,
+      latitude,
+      longitude,
+      mapsUrl,
+      JSON.stringify(finalRecipientIds),
+      resolvedAt,
+      alert.id,
+      userId,
+    ]
   );
 
   const result = {
@@ -290,6 +522,7 @@ export async function confirmEmergencyAlert(
     latitude,
     longitude,
     mapsUrl,
+    liveGpsContactIds: finalRecipientIds,
     resolvedAt,
     deliveries,
   };
@@ -453,4 +686,18 @@ export async function getSosLocationTrail(alertId: string) {
     source: r.source,
     recordedAt: r.recorded_at,
   }));
+}
+
+export async function updateEmergencyGpsRecipients(
+  userId: string,
+  alertId: string,
+  contactIds: string[]
+) {
+  const db = getDb();
+  const res = await db.query(
+    'UPDATE emergency_alerts SET live_gps_contact_ids_json = $1 WHERE id = $2 AND user_id = $3',
+    [JSON.stringify(contactIds), alertId, userId]
+  );
+  if (res.rowCount === 0) return null;
+  return { alertId, liveGpsContactIds: contactIds };
 }

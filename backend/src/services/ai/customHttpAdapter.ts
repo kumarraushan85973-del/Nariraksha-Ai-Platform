@@ -1,13 +1,15 @@
 import { env } from '../../config/env';
+import { isValidHttpUrl } from '../../utils/security';
 import { SAFETY_DISCLAIMER } from './localFallbackAdapter';
-import type {
-  AiAnalysisResult,
-  AiAnalyzeInput,
-  AiProviderAdapter,
-  AiProviderHealth,
-  AudioClassificationResult,
-  KeywordMatchResult,
-  SoundCategory,
+import {
+  type AiAnalysisResult,
+  type AiAnalyzeInput,
+  type AiProviderAdapter,
+  type AiProviderHealth,
+  type AudioClassificationResult,
+  type KeywordMatchResult,
+  normalizeCloudAiResult,
+  type SoundCategory,
 } from './types';
 
 export class CustomHttpAiAdapter implements AiProviderAdapter {
@@ -15,7 +17,7 @@ export class CustomHttpAiAdapter implements AiProviderAdapter {
   public readonly name = 'Custom External AI / Audio Classifier Endpoint';
 
   isConfigured(): boolean {
-    return Boolean(env.customAiEndpoint && env.customAiEndpoint.startsWith('http'));
+    return isValidHttpUrl(env.customAiEndpoint);
   }
 
   async checkHealth(): Promise<AiProviderHealth> {
@@ -128,21 +130,15 @@ export class CustomHttpAiAdapter implements AiProviderAdapter {
         transcript?: string;
       };
 
-      const confidence = Math.max(0, Math.min(1, Number(data.confidence ?? localBaseline.audioResult.distressScore)));
-      return {
-        detectedKeyword: data.detectedKeyword ?? localBaseline.keywordResult.matchedKeyword,
-        allKeywordMatches: localBaseline.keywordResult.allMatches,
-        soundCategory: data.soundCategory || localBaseline.audioResult.soundCategory,
-        confidence: Number(confidence.toFixed(3)),
-        threshold: input.threshold,
-        isEmergency: confidence >= input.threshold && Boolean(data.isEmergency ?? true),
+      return normalizeCloudAiResult({
         providerUsed: this.id,
-        fallbackUsed: false,
-        latencyMs: Date.now() - start,
-        transcriptUsed: data.transcript || input.transcript,
-        reasoning: data.reasoning || 'Evaluated by custom external AI endpoint.',
+        input,
+        localBaseline,
+        parsed: data,
+        defaultReasoning: 'Evaluated by custom external AI endpoint.',
         disclaimer: SAFETY_DISCLAIMER,
-      };
+        latencyMs: Date.now() - start,
+      });
     } finally {
       clearTimeout(timeout);
     }

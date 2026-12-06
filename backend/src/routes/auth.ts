@@ -11,6 +11,9 @@ import { validateBody } from '../middleware/validate';
 
 const router = Router();
 
+// Precomputed dummy hash to equalize login timing when an account does not exist
+const DUMMY_BCRYPT_HASH = '$2a$10$N9qo8uLOickgx2ZMRZoMyeIjZAgcfl7p92ldGxad68LJZdL17lhWy';
+
 const registerSchema = z.object({
   name: z.string().trim().min(2).max(80),
   email: z.string().trim().email().toLowerCase(),
@@ -44,8 +47,9 @@ router.post('/register', authRateLimiter, validateBody(registerSchema), async (r
     await db.query(
       `INSERT INTO user_settings (
         user_id, custom_keywords_json, confidence_threshold, countdown_seconds,
-        active_ai_provider, consent_cloud_audio, test_mode, preferred_language
-      ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8)`,
+        active_ai_provider, consent_cloud_audio, sos_recording_duration_seconds,
+        test_mode, preferred_language
+      ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)`,
       [
         userId,
         JSON.stringify([]),
@@ -53,6 +57,7 @@ router.post('/register', authRateLimiter, validateBody(registerSchema), async (r
         env.defaultCountdownSeconds,
         env.activeAiProvider,
         false,
+        env.defaultSosRecordingSeconds,
         env.prototypeTestMode,
         'bilingual',
       ]
@@ -84,6 +89,7 @@ router.post('/login', authRateLimiter, validateBody(loginSchema), async (req, re
     }>('SELECT id, name, email, password_hash, is_demo FROM users WHERE email = $1', [email]);
 
     if (userRes.rows.length === 0) {
+      await bcrypt.compare(password, DUMMY_BCRYPT_HASH);
       res.status(401).json({ error: 'Invalid email or password', code: 'INVALID_CREDENTIALS' });
       return;
     }

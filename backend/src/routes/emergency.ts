@@ -9,6 +9,7 @@ import {
   createEmergencyAlert,
   getSosLocationTrail,
   recordLiveSosLocation,
+  updateEmergencyGpsRecipients,
 } from '../services/emergencyService';
 import {
   deleteEvidence,
@@ -17,6 +18,7 @@ import {
   listAllEvidenceForUser,
   saveSosEvidence,
 } from '../services/evidenceService';
+import { isAllowedMediaMimeType } from '../utils/security';
 
 const router = Router();
 
@@ -29,12 +31,26 @@ const detectSchema = z.object({
   testMode: z.boolean().optional(),
   latitude: z.number().min(-90).max(90).nullable().optional(),
   longitude: z.number().min(-180).max(180).nullable().optional(),
+  liveGpsContactIds: z.array(z.string().min(1)).optional(),
 });
 
 const confirmSchema = z.object({
   alertId: z.string().min(1),
   latitude: z.number().min(-90).max(90).optional(),
   longitude: z.number().min(-180).max(180).optional(),
+  liveGpsContactIds: z.array(z.string().min(1)).optional(),
+  additionalRecipients: z
+    .array(
+      z.object({
+        phone: z.string().trim().min(5).max(28),
+        countryCode: z.string().trim().length(2).optional(),
+        name: z.string().trim().max(80).nullable().optional(),
+        channels: z.array(z.enum(['sms', 'whatsapp'])).min(1).max(2).optional(),
+        consentConfirmed: z.boolean(),
+      })
+    )
+    .max(10)
+    .optional(),
 });
 
 const cancelSchema = z.object({
@@ -56,6 +72,7 @@ router.post('/detect', requireAuth, validateBody(detectSchema), async (req: Auth
       testMode: body.testMode,
       latitude: body.latitude,
       longitude: body.longitude,
+      liveGpsContactIds: body.liveGpsContactIds,
     });
 
     res.status(201).json({ alert });
@@ -67,12 +84,21 @@ router.post('/detect', requireAuth, validateBody(detectSchema), async (req: Auth
 router.post('/confirm', requireAuth, validateBody(confirmSchema), async (req: AuthenticatedRequest, res, next) => {
   try {
     const body = req.body as z.infer<typeof confirmSchema>;
+    if (body.additionalRecipients?.some((r) => !r.consentConfirmed)) {
+      res.status(400).json({
+        error: 'Authorization/consent must be confirmed for manually added recipients.',
+        code: 'CONSENT_REQUIRED',
+      });
+      return;
+    }
     const result = await confirmEmergencyAlert(
       req.user!.userId,
       req.user!.name,
       body.alertId,
       body.latitude,
-      body.longitude
+      body.longitude,
+      body.liveGpsContactIds,
+      body.additionalRecipients
     );
 
     if (!result) {
@@ -199,8 +225,14 @@ router.get('/history', requireAuth, async (req: AuthenticatedRequest, res, next)
 
 const uploadEvidenceSchema = z.object({
   mediaType: z.enum(['video_audio', 'audio_only']),
-  mimeType: z.string().min(3).max(80),
-  dataBase64: z.string().min(10).max(24_000_000),
+  mimeType: z
+    .string()
+    .min(3)
+    .max(80)
+    .refine((val) => isAllowedMediaMimeType(val), {
+      message: 'Unsupported or unsafe media MIME type. Allowed: video/webm, video/mp4, audio/webm, audio/mp4, audio/ogg.',
+    }),
+  dataBase64: z.string().min(8).max(65_000_000),
   durationMs: z.number().min(0).max(600_000).default(0),
 });
 
@@ -232,6 +264,19 @@ router.post(
         });
         return;
       }
+      if (
+        err instanceof Error &&
+        (err.message === 'UNSUPPORTED_MEDIA_TYPE' ||
+          err.message === 'INVALID_BASE64_MEDIA' ||
+          err.message === 'EMPTY_MEDIA_BUFFER')
+      ) {
+        res.status(400).json({ error: 'Invalid media payload or MIME type', code: err.message });
+        return;
+      }
+      if (err instanceof Error && err.message === 'MEDIA_TOO_LARGE') {
+        res.status(413).json({ error: 'Recorded evidence exceeds maximum allowed size', code: 'MEDIA_TOO_LARGE' });
+        return;
+      }
       next(err);
     }
   }
@@ -258,9 +303,12 @@ router.get('/evidence/:evidenceId', requireAuth, async (req: AuthenticatedReques
       res.status(404).json({ error: 'Evidence recording not found', code: 'EVIDENCE_NOT_FOUND' });
       return;
     }
+    const ext = file.mimeType.includes('mp4') ? 'mp4' : file.mimeType.includes('ogg') ? 'ogg' : 'webm';
     res.sendFile(file.filePath, {
       headers: {
         'Content-Type': file.mimeType,
+        'Content-Disposition': `inline; filename="nariraksha-evidence-${file.id}.${ext}"`,
+        'X-Content-Type-Options': 'nosniff',
         'Cache-Control': 'no-store',
       },
     });
@@ -341,5 +389,32 @@ router.get('/:alertId/location-trail', requireAuth, async (req: AuthenticatedReq
     next(err);
   }
 });
+
+const gpsRecipientsSchema = z.object({
+  contactIds: z.array(z.string().min(1)),
+});
+
+router.put(
+  '/:alertId/gps-recipients',
+  requireAuth,
+  validateBody(gpsRecipientsSchema),
+  async (req: AuthenticatedRequest, res, next) => {
+    try {
+      const body = req.body as z.infer<typeof gpsRecipientsSchema>;
+      const updated = await updateEmergencyGpsRecipients(
+        req.user!.userId,
+        String(req.params.alertId),
+        body.contactIds
+      );
+      if (!updated) {
+        res.status(404).json({ error: 'Emergency alert not found', code: 'ALERT_NOT_FOUND' });
+        return;
+      }
+      res.json(updated);
+    } catch (err) {
+      next(err);
+    }
+  }
+);
 
 export default router;

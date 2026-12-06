@@ -188,7 +188,7 @@ describe('NariRaksha AI Backend API & AI Pipeline', () => {
     assert.equal(cancelRes.status, 200);
     assert.equal(cancelRes.body.alert.status, 'cancelled_false_alarm');
 
-    // Detect & Confirm (Test Mode -> SANDBOX_SIMULATED, never DELIVERED)
+    // Detect & Confirm (Explicit Test Mode -> SANDBOX_SIMULATED, never DELIVERED)
     const detect2 = await request(app)
       .post('/api/emergency/detect')
       .set('Authorization', `Bearer ${authToken}`)
@@ -197,6 +197,7 @@ describe('NariRaksha AI Backend API & AI Pipeline', () => {
         detectedKeyword: 'bachao',
         soundCategory: 'scream',
         confidence: 0.93,
+        testMode: true,
       });
     assert.equal(detect2.status, 201);
     createdAlertId = detect2.body.alert.id;
@@ -262,6 +263,12 @@ describe('NariRaksha AI Backend API & AI Pipeline', () => {
       .send({ isTestContact: true });
     assert.equal(updateRes.status, 200);
     assert.equal(updateRes.body.contact.isTestContact, true);
+
+    // Ensure dry-run mode for contact test-button check
+    await request(app)
+      .put('/api/settings')
+      .set('Authorization', `Bearer ${authToken}`)
+      .send({ testMode: true });
 
     const allowedTest = await request(app)
       .post(`/api/contacts/${createdContactId}/test`)
@@ -347,5 +354,49 @@ describe('NariRaksha AI Backend API & AI Pipeline', () => {
       .set('Authorization', `Bearer ${authToken}`);
     assert.equal(trailRes.status, 200);
     assert.equal(trailRes.body.trail.length, 2);
+  });
+
+  it('Selective Live GPS share dispatches only to chosen person(s) and Sandbox Receiver logs HTTP payloads', async () => {
+    const contactsRes = await request(app)
+      .get('/api/contacts')
+      .set('Authorization', `Bearer ${authToken}`);
+    assert.equal(contactsRes.status, 200);
+    const chosenId = contactsRes.body.contacts[0].id;
+
+    const shareRes = await request(app)
+      .post('/api/location/share-live')
+      .set('Authorization', `Bearer ${authToken}`)
+      .send({
+        contactIds: [chosenId],
+        latitude: 28.6289,
+        longitude: 77.2065,
+        accuracy: 10,
+        source: 'browser_gps',
+      });
+    assert.equal(shareRes.status, 200);
+    assert.equal(shareRes.body.deliveries.length, 1);
+    assert.equal(shareRes.body.deliveries[0].contactId, chosenId);
+
+    const hookRes = await request(app)
+      .post('/api/sandbox/webhook')
+      .set('X-NariRaksha-Secret', process.env.ALERT_WEBHOOK_SECRET || '')
+      .send({
+        contact: { id: chosenId, name: 'Selected Person' },
+        alert: { alertId: createdAlertId, mapsUrl: 'https://www.google.com/maps?q=28.6289,77.2065' },
+        message: 'Live GPS sandbox test delivery',
+      });
+    assert.equal(hookRes.status, 201);
+    assert.equal(hookRes.body.accepted, true);
+
+    const inboxRes = await request(app)
+      .get('/api/sandbox/inbox')
+      .set('Authorization', `Bearer ${authToken}`);
+    assert.equal(inboxRes.status, 200);
+    assert.ok(inboxRes.body.items.length >= 1);
+
+    const clearRes = await request(app)
+      .delete('/api/sandbox/inbox')
+      .set('Authorization', `Bearer ${authToken}`);
+    assert.equal(clearRes.status, 200);
   });
 });

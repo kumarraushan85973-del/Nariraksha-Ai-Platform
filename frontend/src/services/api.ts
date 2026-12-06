@@ -1,5 +1,6 @@
 import type {
   AcousticFeatures,
+  AdditionalSosRecipient,
   AiProviderId,
   DashboardPayload,
   DetectionEvent,
@@ -7,7 +8,14 @@ import type {
   EmergencyEvidence,
   EmergencyLocationPoint,
   LocationRecord,
+  MessageDeliveryEvent,
+  MessageLifecycleStatus,
+  MessageRecord,
+  MessagingChannel,
+  MessagingMessageType,
+  MessagingSummary,
   NotificationChannel,
+  SandboxInboxItem,
   TrustedContact,
   UserInfo,
   UserSettings,
@@ -60,6 +68,8 @@ export const api = {
 
   getSystemStatus: () => request<Record<string, unknown>>('/api/system/status'),
 
+  getSettings: () => request<{ settings: UserSettings }>('/api/settings'),
+
   updateSettings: (settings: Partial<UserSettings>) =>
     request<{ settings: UserSettings }>('/api/settings', {
       method: 'PUT',
@@ -88,6 +98,8 @@ export const api = {
     language?: 'en' | 'hi' | 'bilingual';
     aiProvider?: AiProviderId;
     autoTriggerAlert?: boolean;
+    keywordOnlyMode?: boolean;
+    customKeywordsOnly?: boolean;
     acousticFeatures: AcousticFeatures;
     audioBase64Wav?: string;
   }) =>
@@ -112,17 +124,37 @@ export const api = {
     testMode?: boolean;
     latitude?: number | null;
     longitude?: number | null;
+    liveGpsContactIds?: string[];
   }) =>
     request<{ alert: EmergencyAlert }>('/api/emergency/detect', {
       method: 'POST',
       body: JSON.stringify(payload),
     }),
 
-  confirmEmergency: (alertId: string, coords?: { latitude: number; longitude: number }) =>
+  confirmEmergency: (
+    alertId: string,
+    coords?: { latitude: number; longitude: number },
+    liveGpsContactIds?: string[],
+    additionalRecipients?: AdditionalSosRecipient[]
+  ) =>
     request<{ alert: EmergencyAlert }>('/api/emergency/confirm', {
       method: 'POST',
-      body: JSON.stringify({ alertId, ...coords }),
+      body: JSON.stringify({
+        alertId,
+        ...coords,
+        liveGpsContactIds,
+        additionalRecipients,
+      }),
     }),
+
+  updateEmergencyGpsRecipients: (alertId: string, contactIds: string[]) =>
+    request<{ alertId: string; liveGpsContactIds: string[] }>(
+      `/api/emergency/${alertId}/gps-recipients`,
+      {
+        method: 'PUT',
+        body: JSON.stringify({ contactIds }),
+      }
+    ),
 
   cancelEmergency: (alertId: string, reason?: string) =>
     request<{ alert: EmergencyAlert }>('/api/emergency/cancel', {
@@ -229,6 +261,38 @@ export const api = {
   getLatestLocation: () =>
     request<{ available: boolean; location: LocationRecord | null }>('/api/location/latest'),
 
+  shareLiveLocationToContacts: (payload: {
+    contactIds: string[];
+    latitude?: number;
+    longitude?: number;
+    accuracy?: number | null;
+    source?: 'browser_gps' | 'manual_fallback' | 'demo_preset';
+  }) =>
+    request<{
+      mapsUrl: string;
+      latitude: number;
+      longitude: number;
+      testMode: boolean;
+      deliveries: Array<{
+        contactId: string;
+        contactName: string;
+        channel: NotificationChannel;
+        provider: string;
+        status: string;
+        providerMessageId: string | null;
+        errorMessage: string | null;
+        attemptedAt: string;
+      }>;
+    }>('/api/location/share-live', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+
+  getSandboxInbox: () => request<{ items: SandboxInboxItem[] }>('/api/sandbox/inbox'),
+
+  clearSandboxInbox: () =>
+    request<{ cleared: boolean }>('/api/sandbox/inbox', { method: 'DELETE' }),
+
   getIntegrations: () =>
     request<{
       activeAiProvider: AiProviderId;
@@ -247,4 +311,148 @@ export const api = {
     method: 'POST',
     body: JSON.stringify(payload),
   }),
+
+  // Global Universal Messaging & SOS Activation API
+  getMessagingHealth: () =>
+    request<{
+      providers: {
+        sms: { configured: boolean; status: string; provider: string; message: string };
+        whatsapp: { configured: boolean; status: string; provider: string; message: string };
+      };
+    }>('/api/messaging/health'),
+
+  getMessagingPreview: (payload: {
+    messageType: MessagingMessageType;
+    userName?: string;
+    location?: string;
+    message?: string;
+    templateName?: string;
+    parameters?: Record<string, string>;
+  }) =>
+    request<{
+      preview: {
+        messageType: MessagingMessageType;
+        sms: { templateId: string; variables: Record<string, string>; preview: string };
+        whatsapp: { templateName: string; languageCode: string; variables: Record<string, string>; preview: string };
+      };
+      providers: Record<string, unknown>;
+    }>('/api/messaging/preview', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+
+  sendSms: (payload: {
+    phone?: string;
+    countryCode?: string;
+    phones?: string[];
+    recipients?: Array<{ phone: string; countryCode?: string; name?: string }>;
+    messageType: MessagingMessageType;
+    message?: string;
+    location?: string;
+    consentConfirmed?: boolean;
+    testMode?: boolean;
+  }) =>
+    request<{
+      batchId: string;
+      channel: 'sms';
+      testMode: boolean;
+      messages: MessageRecord[];
+      summary: MessagingSummary;
+    }>('/api/messaging/send-sms', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+
+  sendWhatsApp: (payload: {
+    phone?: string;
+    countryCode?: string;
+    phones?: string[];
+    recipients?: Array<{ phone: string; countryCode?: string; name?: string; consentConfirmed?: boolean }>;
+    messageType: MessagingMessageType;
+    templateName?: string;
+    parameters?: Record<string, string>;
+    location?: string;
+    consentConfirmed: boolean;
+    testMode?: boolean;
+  }) =>
+    request<{
+      batchId: string;
+      channel: 'whatsapp';
+      testMode: boolean;
+      messages: MessageRecord[];
+      summary: MessagingSummary;
+    }>('/api/messaging/send-whatsapp', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+
+  sendBoth: (payload: {
+    phone?: string;
+    countryCode?: string;
+    phones?: string[];
+    recipients?: Array<{ phone: string; countryCode?: string; name?: string; consentConfirmed?: boolean }>;
+    channels?: MessagingChannel[];
+    messageType: MessagingMessageType;
+    message?: string;
+    templateName?: string;
+    parameters?: Record<string, string>;
+    location?: string;
+    consentConfirmed: boolean;
+    testMode?: boolean;
+  }) =>
+    request<{
+      batchId: string;
+      channel: 'sms' | 'whatsapp' | 'both';
+      testMode: boolean;
+      messages: MessageRecord[];
+      summary: MessagingSummary;
+    }>('/api/messaging/send-both', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+
+  activateSosMessaging: (payload: {
+    latitude?: number | null;
+    longitude?: number | null;
+    locationLabel?: string | null;
+    contactIds?: string[];
+    additionalRecipients?: AdditionalSosRecipient[];
+    messageType?: MessagingMessageType;
+    testMode?: boolean;
+    force?: boolean;
+  }) =>
+    request<{
+      alert: EmergencyAlert;
+      batchId: string;
+      messages: MessageRecord[];
+      summary: MessagingSummary;
+    }>('/api/sos/activate', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+
+  getMessageStatus: (messageId: string) =>
+    request<{ message: MessageRecord; deliveryEvents: MessageDeliveryEvent[] }>(
+      `/api/messaging/status/${encodeURIComponent(messageId)}`
+    ),
+
+  getMessageHistory: (params?: {
+    channel?: MessagingChannel | 'all';
+    status?: MessageLifecycleStatus | 'all';
+    messageType?: MessagingMessageType | 'all';
+    q?: string;
+    limit?: number;
+  }) => {
+    const query = new URLSearchParams();
+    if (params?.channel && params.channel !== 'all') query.set('channel', params.channel);
+    if (params?.status && params.status !== 'all') query.set('status', params.status);
+    if (params?.messageType && params.messageType !== 'all') query.set('messageType', params.messageType);
+    if (params?.q) query.set('q', params.q);
+    if (params?.limit) query.set('limit', String(params.limit));
+    return request<{
+      messages: MessageRecord[];
+      total: number;
+      summary: MessagingSummary;
+    }>(`/api/messaging/history?${query.toString()}`);
+  },
 };

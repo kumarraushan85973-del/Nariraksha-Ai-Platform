@@ -1,13 +1,14 @@
 import { env } from '../../config/env';
 import { SAFETY_DISCLAIMER } from './localFallbackAdapter';
-import type {
-  AiAnalysisResult,
-  AiAnalyzeInput,
-  AiProviderAdapter,
-  AiProviderHealth,
-  AudioClassificationResult,
-  KeywordMatchResult,
-  SoundCategory,
+import {
+  type AiAnalysisResult,
+  type AiAnalyzeInput,
+  type AiProviderAdapter,
+  type AiProviderHealth,
+  type AudioClassificationResult,
+  type KeywordMatchResult,
+  normalizeCloudAiResult,
+  type SoundCategory,
 } from './types';
 
 interface GeminiStructuredOutput {
@@ -178,32 +179,15 @@ export class GeminiAdapter implements AiProviderAdapter {
       }
 
       const parsed = JSON.parse(rawText) as GeminiStructuredOutput;
-      const confidence = Math.max(0, Math.min(1, Number(parsed.confidence ?? localBaseline.audioResult.distressScore)));
-      const validCategories: SoundCategory[] = [
-        'scream',
-        'shouting',
-        'panic_vocal',
-        'speech_normal',
-        'ambient_noise',
-      ];
-      const soundCategory = validCategories.includes(parsed.soundCategory as SoundCategory)
-        ? (parsed.soundCategory as SoundCategory)
-        : localBaseline.audioResult.soundCategory;
-
-      return {
-        detectedKeyword: parsed.detectedKeyword ?? localBaseline.keywordResult.matchedKeyword,
-        allKeywordMatches: localBaseline.keywordResult.allMatches,
-        soundCategory,
-        confidence: Number(confidence.toFixed(3)),
-        threshold: input.threshold,
-        isEmergency: confidence >= input.threshold && Boolean(parsed.isEmergency ?? true),
+      return normalizeCloudAiResult({
         providerUsed: this.id,
-        fallbackUsed: false,
-        latencyMs: Date.now() - start,
-        transcriptUsed: parsed.transcript || input.transcript,
-        reasoning: parsed.reasoning || 'Evaluated by Google Gemini safety classifier.',
+        input,
+        localBaseline,
+        parsed,
+        defaultReasoning: 'Evaluated by Google Gemini safety classifier.',
         disclaimer: SAFETY_DISCLAIMER,
-      };
+        latencyMs: Date.now() - start,
+      });
     } finally {
       clearTimeout(timeout);
     }

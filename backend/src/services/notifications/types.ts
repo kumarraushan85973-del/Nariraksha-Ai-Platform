@@ -1,7 +1,11 @@
 export type NotificationChannel = 'sms' | 'email' | 'whatsapp' | 'webhook';
 
 export type DeliveryStatus =
+  | 'QUEUED'
+  | 'ACCEPTED'
+  | 'SENT'
   | 'DELIVERED'
+  | 'READ'
   | 'SANDBOX_SIMULATED'
   | 'NOT_CONFIGURED'
   | 'FAILED';
@@ -30,7 +34,7 @@ export interface NotificationPayload {
 }
 
 export interface NotificationDeliveryResult {
-  contactId: string;
+  contactId: string | null;
   contactName: string;
   channel: NotificationChannel;
   provider: string;

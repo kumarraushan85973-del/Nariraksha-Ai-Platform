@@ -97,10 +97,23 @@ export function classifyAcousticDistress(features: AcousticFeatures): AudioClass
   entries.sort((a, b) => b[1] - a[1]);
   const topCategory = entries[0][0];
 
-  const distressScore = clamp(
+  const isExtremeScream =
+    topCategory === 'scream' &&
+    rms >= 0.8 &&
+    peak >= 0.9 &&
+    features.spectralCentroidHz >= 2200 &&
+    highFreq >= 0.65 &&
+    onset >= 0.78;
+
+  let distressScore = clamp(
     Math.max(rawScores.scream, rawScores.shouting * 0.92, rawScores.panic_vocal * 0.9) *
       (rms >= 0.35 ? 1 : 0.72)
   );
+
+  // Prevent normal speech or moderate mic loudness from crossing emergency threshold without a keyword
+  if (!isExtremeScream) {
+    distressScore = Math.min(distressScore, 0.56);
+  }
 
   let explanation = 'Normal conversational speech spectral profile.';
   if (topCategory === 'scream') {

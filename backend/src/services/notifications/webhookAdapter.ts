@@ -1,4 +1,5 @@
 import { env } from '../../config/env';
+import { isValidHttpUrl } from '../../utils/security';
 import {
   buildEmergencyMessage,
   type NotificationAdapter,
@@ -13,7 +14,7 @@ export class WebhookNotificationAdapter implements NotificationAdapter {
   public readonly providerName = 'alert_webhook';
 
   isConfigured(): boolean {
-    return Boolean(env.alertWebhookUrl && env.alertWebhookUrl.startsWith('http'));
+    return isValidHttpUrl(env.alertWebhookUrl);
   }
 
   getHealth(): NotificationProviderHealth {

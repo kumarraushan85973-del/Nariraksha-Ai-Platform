@@ -3,7 +3,15 @@ import path from 'node:path';
 import { v4 as uuidv4 } from 'uuid';
 import { logger } from '../config/logger';
 import { getDb } from '../db';
+import {
+  decodeBase64Media,
+  isAllowedMediaMimeType,
+  isPathInsideRoot,
+  resolveSafeStoragePath,
+} from '../utils/security';
 import { emitToUser } from './socketService';
+
+export const MAX_EVIDENCE_BYTES = 48 * 1024 * 1024; // ~48 MB binary (supports up to 10 min compressed video+audio)
 
 export interface SaveEvidenceInput {
   userId: string;
@@ -41,26 +49,17 @@ export async function saveSosEvidence(input: SaveEvidenceInput): Promise<Evidenc
     throw new Error('ALERT_CANCELLED');
   }
 
-  // Strip optional data URI prefix safely even when MIME type contains commas (e.g. codecs=vp8,opus)
-  const marker = ';base64,';
-  const markerIdx = input.dataBase64.indexOf(marker);
-  const cleanBase64 =
-    markerIdx !== -1
-      ? input.dataBase64.slice(markerIdx + marker.length)
-      : input.dataBase64.includes(',')
-      ? input.dataBase64.split(',').pop() || ''
-      : input.dataBase64;
-  const buffer = Buffer.from(cleanBase64, 'base64');
-
-  if (buffer.length === 0) {
-    throw new Error('EMPTY_MEDIA_BUFFER');
+  if (!isAllowedMediaMimeType(input.mimeType)) {
+    throw new Error('UNSUPPORTED_MEDIA_TYPE');
   }
 
+  const buffer = decodeBase64Media(input.dataBase64, MAX_EVIDENCE_BYTES);
+
   const evidenceId = uuidv4();
-  const ext = input.mimeType.includes('mp4') ? 'mp4' : 'webm';
-  const userDir = path.join(EVIDENCE_ROOT, input.userId);
-  fs.mkdirSync(userDir, { recursive: true });
-  const filePath = path.join(userDir, `${evidenceId}.${ext}`);
+  const normalizedMime = input.mimeType.trim().toLowerCase();
+  const ext = normalizedMime.includes('mp4') ? 'mp4' : normalizedMime.includes('ogg') ? 'ogg' : 'webm';
+  const filePath = resolveSafeStoragePath(EVIDENCE_ROOT, input.userId, `${evidenceId}.${ext}`);
+  fs.mkdirSync(path.dirname(filePath), { recursive: true });
   fs.writeFileSync(filePath, buffer);
 
   const recordedAt = new Date().toISOString();
@@ -143,12 +142,20 @@ export async function getEvidenceFile(userId: string, evidenceId: string) {
 
   if (res.rows.length === 0) return null;
   const row = res.rows[0];
-  if (!fs.existsSync(row.file_path)) return null;
+  if (!isPathInsideRoot(EVIDENCE_ROOT, row.file_path) || !fs.existsSync(row.file_path)) {
+    return null;
+  }
+
+  const safeMimeType = isAllowedMediaMimeType(row.mime_type)
+    ? row.mime_type
+    : row.media_type === 'video_audio'
+    ? 'video/webm'
+    : 'audio/webm';
 
   return {
     id: row.id,
-    mimeType: row.mime_type,
-    filePath: row.file_path,
+    mimeType: safeMimeType,
+    filePath: path.resolve(row.file_path),
     mediaType: row.media_type,
   };
 }
@@ -213,7 +220,7 @@ export async function deleteEvidence(userId: string, evidenceId: string): Promis
   ]);
 
   try {
-    if (filePath && fs.existsSync(filePath)) {
+    if (filePath && isPathInsideRoot(EVIDENCE_ROOT, filePath) && fs.existsSync(filePath)) {
       fs.unlinkSync(filePath);
     }
   } catch {

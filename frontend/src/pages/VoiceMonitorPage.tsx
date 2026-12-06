@@ -1,9 +1,11 @@
-import { Activity, AlertTriangle, Mic, MicOff, Play, Send, Sparkles, Volume2 } from 'lucide-react';
+import { Activity, AlertTriangle, Mic, MicOff, Play, Plus, Send, Sparkles, Volume2, X } from 'lucide-react';
 import React, { useState } from 'react';
 import { StatusBadge } from '../components/StatusBadge';
 import { api } from '../services/api';
 import { playSyntheticTestTone, SAMPLE_SCENARIOS } from '../services/audioEngine';
 import type { AcousticFeatures, DetectionEvent, EmergencyAlert, UserSettings } from '../types';
+
+const CORE_BUILTIN_KEYWORDS = ['help', 'save me', 'bachao', 'madad karo', 'emergency', 'call police'];
 
 export const VoiceMonitorPage: React.FC<{
   micActive: boolean;
@@ -16,6 +18,11 @@ export const VoiceMonitorPage: React.FC<{
   latestFeatures: AcousticFeatures | null;
   liveEvents: DetectionEvent[];
   settings: UserSettings;
+  keywordOnlyMode: boolean;
+  onChangeKeywordOnlyMode: (val: boolean) => void;
+  customKeywordsOnly: boolean;
+  onChangeCustomKeywordsOnly: (val: boolean) => void;
+  onRefreshSettings: () => Promise<void>;
   onStartMonitoring: () => void;
   onStopMonitoring: () => void;
   onDetectionResult: (detection: DetectionEvent, alert: EmergencyAlert | null) => void;
@@ -30,13 +37,54 @@ export const VoiceMonitorPage: React.FC<{
   latestFeatures,
   liveEvents,
   settings,
+  keywordOnlyMode,
+  onChangeKeywordOnlyMode,
+  customKeywordsOnly,
+  onChangeCustomKeywordsOnly,
+  onRefreshSettings,
   onStartMonitoring,
   onStopMonitoring,
   onDetectionResult,
 }) => {
   const [customPhrase, setCustomPhrase] = useState('Bachao! Help me!');
+  const [newKeyword, setNewKeyword] = useState('');
+  const [savingKeyword, setSavingKeyword] = useState(false);
   const [simulating, setSimulating] = useState(false);
   const [simError, setSimError] = useState<string | null>(null);
+
+  const handleAddKeyword = async (e: React.FormEvent) => {
+    e.preventDefault();
+    const trimmed = newKeyword.trim();
+    if (!trimmed || settings.customKeywords.includes(trimmed)) return;
+    setSavingKeyword(true);
+    setSimError(null);
+    try {
+      await api.updateSettings({
+        customKeywords: [...settings.customKeywords, trimmed],
+      });
+      setNewKeyword('');
+      await onRefreshSettings();
+    } catch (err) {
+      setSimError(err instanceof Error ? err.message : 'Unable to save keyword');
+    } finally {
+      setSavingKeyword(false);
+    }
+  };
+
+  const handleRemoveKeyword = async (kw: string) => {
+    setSavingKeyword(true);
+    setSimError(null);
+    try {
+      await api.updateSettings({
+        customKeywords: settings.customKeywords.filter((k) => k !== kw),
+      });
+      await onRefreshSettings();
+    } catch (err) {
+      setSimError(err instanceof Error ? err.message : 'Unable to remove keyword');
+    } finally {
+      setSavingKeyword(false);
+    }
+  };
 
   const runScenario = async (key: keyof typeof SAMPLE_SCENARIOS) => {
     setSimulating(true);
@@ -71,14 +119,16 @@ export const VoiceMonitorPage: React.FC<{
         language: settings.preferredLanguage,
         aiProvider: settings.activeAiProvider,
         autoTriggerAlert: true,
+        keywordOnlyMode: true,
+        customKeywordsOnly,
         acousticFeatures: {
-          rmsEnergy: 0.62,
-          peakAmplitude: 0.81,
-          zeroCrossingRate: 0.21,
-          spectralCentroidHz: 1550,
-          highFreqRatio: 0.45,
-          crestFactor: 3.1,
-          onsetSpikeScore: 0.68,
+          rmsEnergy: 0.45,
+          peakAmplitude: 0.65,
+          zeroCrossingRate: 0.16,
+          spectralCentroidHz: 950,
+          highFreqRatio: 0.32,
+          crestFactor: 2.5,
+          onsetSpikeScore: 0.35,
           durationMs: 1400,
         },
       });
@@ -188,7 +238,7 @@ export const VoiceMonitorPage: React.FC<{
           </div>
 
           <div className="h-28 rounded-xl bg-slate-900/90 border border-slate-800 flex items-center justify-center gap-1 px-4 overflow-hidden">
-            {(waveform.length > 0 ? waveform : Array(40).fill(0.05)).map((val, idx) => {
+            {(waveform.length > 0 ? waveform : Array(36).fill(0.05)).map((val, idx) => {
               const heightPct = Math.max(8, Math.min(100, Math.round(Math.abs(val) * 180)));
               return (
                 <div
@@ -237,6 +287,80 @@ export const VoiceMonitorPage: React.FC<{
             <p className="text-sm font-medium text-slate-100 min-h-[1.5rem]">
               {liveTranscript || (micActive ? 'Listening for speech...' : 'Start monitoring or run a safe simulation below.')}
             </p>
+          </div>
+
+          {/* Keyword-Only Detection Controls & Active Set Keywords */}
+          <div className="p-3.5 rounded-xl bg-slate-900 border border-slate-800 space-y-3">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <span className="text-xs font-bold text-slate-200">
+                Set Emergency Keyword Rules
+              </span>
+              <div className="flex flex-wrap gap-3 text-xs">
+                <label className="inline-flex items-center gap-1.5 text-slate-300 cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={keywordOnlyMode}
+                    onChange={(e) => onChangeKeywordOnlyMode(e.target.checked)}
+                    className="rounded accent-rose-600"
+                  />
+                  Trigger SOS only on set keywords
+                </label>
+                <label className="inline-flex items-center gap-1.5 text-slate-300 cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={customKeywordsOnly}
+                    onChange={(e) => onChangeCustomKeywordsOnly(e.target.checked)}
+                    className="rounded accent-rose-600"
+                  />
+                  My custom keywords only
+                </label>
+              </div>
+            </div>
+
+            <div className="flex flex-wrap gap-1.5">
+              {!customKeywordsOnly &&
+                CORE_BUILTIN_KEYWORDS.map((kw) => (
+                  <span
+                    key={kw}
+                    className="px-2 py-0.5 rounded-full bg-slate-800 border border-slate-700 text-[11px] text-slate-300"
+                  >
+                    {kw} (built-in)
+                  </span>
+                ))}
+              {settings.customKeywords.map((kw) => (
+                <span
+                  key={kw}
+                  className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-rose-500/20 border border-rose-500/40 text-rose-200 text-[11px] font-semibold"
+                >
+                  {kw}
+                  <button
+                    type="button"
+                    disabled={savingKeyword}
+                    onClick={() => void handleRemoveKeyword(kw)}
+                    aria-label={`Remove keyword ${kw}`}
+                  >
+                    <X className="w-3 h-3" />
+                  </button>
+                </span>
+              ))}
+            </div>
+
+            <form onSubmit={handleAddKeyword} className="flex gap-2">
+              <input
+                type="text"
+                value={newKeyword}
+                onChange={(e) => setNewKeyword(e.target.value)}
+                placeholder="Add set keyword (e.g. 'help me now')..."
+                className="flex-1 px-2.5 py-1.5 rounded-lg bg-slate-950 border border-slate-700 text-xs text-white"
+              />
+              <button
+                type="submit"
+                disabled={savingKeyword || !newKeyword.trim()}
+                className="px-3 py-1.5 rounded-lg bg-rose-600 hover:bg-rose-500 text-white text-xs font-semibold flex items-center gap-1 disabled:opacity-50"
+              >
+                <Plus className="w-3.5 h-3.5" /> Add Keyword
+              </button>
+            </form>
           </div>
         </div>
 
@@ -319,7 +443,7 @@ export const VoiceMonitorPage: React.FC<{
                     {(ev.isEmergencyTriggered || ev.isEmergency) && (
                       <AlertTriangle className="w-4 h-4 text-rose-500" />
                     )}
-                    <span className="font-bold uppercase">{ev.soundCategory}</span>
+                    <span className="font-bold uppercase">{ev.soundCategory.replace(/_/g, ' ')}</span>
                     {ev.detectedKeyword && (
                       <span className="px-2 py-0.5 rounded bg-rose-500/20 text-rose-600 dark:text-rose-300 font-semibold">
                         Keyword: {ev.detectedKeyword}

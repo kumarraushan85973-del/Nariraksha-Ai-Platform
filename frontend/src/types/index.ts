@@ -25,6 +25,7 @@ export interface UserSettings {
   consentCloudAudio: boolean;
   autoRecordSosEvidence: boolean;
   autoShareLiveLocation: boolean;
+  sosRecordingDurationSeconds?: number;
   testMode: boolean;
   preferredLanguage: 'en' | 'hi' | 'bilingual';
 }
@@ -48,6 +49,7 @@ export interface TrustedContact {
   relationship: string;
   preferredMethod: NotificationChannel;
   isTestContact: boolean;
+  shareLiveGps: boolean;
   createdAt?: string;
 }
 
@@ -67,10 +69,102 @@ export interface AlertDelivery {
   contactName: string;
   channel: NotificationChannel;
   provider: string;
-  status: 'DELIVERED' | 'SANDBOX_SIMULATED' | 'NOT_CONFIGURED' | 'FAILED';
+  status:
+    | 'QUEUED'
+    | 'ACCEPTED'
+    | 'SENT'
+    | 'DELIVERED'
+    | 'READ'
+    | 'SANDBOX_SIMULATED'
+    | 'NOT_CONFIGURED'
+    | 'FAILED';
   providerMessageId: string | null;
   errorMessage: string | null;
   attemptedAt: string;
+}
+
+export type MessagingChannel = 'sms' | 'whatsapp';
+
+export type MessagingMessageType =
+  | 'SOS'
+  | 'EMERGENCY_ALERT'
+  | 'LIVE_LOCATION'
+  | 'SAFE_CHECKIN'
+  | 'CUSTOM';
+
+export type MessageLifecycleStatus =
+  | 'QUEUED'
+  | 'ACCEPTED'
+  | 'SENT'
+  | 'DELIVERED'
+  | 'READ'
+  | 'SANDBOX_SIMULATED'
+  | 'NOT_CONFIGURED'
+  | 'FAILED';
+
+export interface MessageStatusHistoryEntry {
+  status: MessageLifecycleStatus;
+  rawStatus?: string | null;
+  source: string;
+  note?: string | null;
+  timestamp: string;
+}
+
+export interface MessageRecord {
+  id: string;
+  userId: string;
+  alertId: string | null;
+  batchId: string;
+  channel: MessagingChannel;
+  provider: string;
+  messageType: MessagingMessageType;
+  recipientPhone: string;
+  countryCode: string | null;
+  dialingCode: string | null;
+  recipientName: string | null;
+  templateId: string;
+  templateVariables: Record<string, string>;
+  renderedPreview: string;
+  consentConfirmed: boolean;
+  testMode: boolean;
+  status: MessageLifecycleStatus;
+  providerMessageId: string | null;
+  providerStatusRaw: string | null;
+  errorMessage: string | null;
+  retryCount: number;
+  statusHistory: MessageStatusHistoryEntry[];
+  createdAt: string;
+  updatedAt: string;
+  deliveredAt: string | null;
+}
+
+export interface MessageDeliveryEvent {
+  id: string;
+  messageId: string;
+  provider: string;
+  providerMessageId: string | null;
+  status: MessageLifecycleStatus;
+  rawStatus: string | null;
+  source: string;
+  note: string | null;
+  recordedAt: string;
+}
+
+export interface MessagingSummary {
+  total: number;
+  acceptedOrSent: number;
+  deliveredConfirmed: number;
+  sandboxSimulated: number;
+  notConfigured: number;
+  failed: number;
+}
+
+export interface AdditionalSosRecipient {
+  phone: string;
+  countryCode?: string;
+  name?: string | null;
+  channels?: Array<'sms' | 'whatsapp'>;
+  consentConfirmed: boolean;
 }
 
 export interface EmergencyEvidence {
@@ -122,6 +216,20 @@ export interface EmergencyAlert {
   deliveries?: AlertDelivery[];
   evidence?: EmergencyEvidence[];
   locationTrail?: EmergencyLocationPoint[];
+  liveGpsContactIds?: string[];
+}
+
+export interface SandboxInboxItem {
+  id: string;
+  alertId: string | null;
+  contactId: string | null;
+  contactName: string;
+  channel: string;
+  recipientTarget: string;
+  message: string;
+  mapsUrl: string | null;
+  secretVerified: boolean;
+  receivedAt: string;
 }
 
 export interface DetectionEvent {
