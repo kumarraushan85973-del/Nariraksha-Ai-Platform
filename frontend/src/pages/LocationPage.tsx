@@ -175,7 +175,7 @@ export const LocationPage: React.FC<{
       </div>
 
       {error && (
-        <div className="p-3.5 rounded-xl bg-amber-500/15 border border-amber-500/30 text-sm text-amber-700 dark:text-amber-300">
+        <div role="alert" className="p-3.5 rounded-xl bg-amber-500/15 border border-amber-500/30 text-sm text-amber-800 dark:text-amber-300">
           {error} — You can use the Manual Fallback panel below.
         </div>
       )}
@@ -365,18 +365,22 @@ export const LocationPage: React.FC<{
 
             <div className="grid grid-cols-2 gap-2">
               <div>
-                <label className="block text-xs text-slate-500 mb-1">Latitude</label>
+                <label htmlFor="loc-lat" className="block text-xs text-slate-600 dark:text-slate-400 mb-1">Latitude</label>
                 <input
+                  id="loc-lat"
                   type="text"
+                  inputMode="decimal"
                   value={latInput}
                   onChange={(e) => setLatInput(e.target.value)}
                   className="w-full px-3 py-2 rounded-xl bg-slate-100 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-xs font-mono"
                 />
               </div>
               <div>
-                <label className="block text-xs text-slate-500 mb-1">Longitude</label>
+                <label htmlFor="loc-lng" className="block text-xs text-slate-600 dark:text-slate-400 mb-1">Longitude</label>
                 <input
+                  id="loc-lng"
                   type="text"
+                  inputMode="decimal"
                   value={lngInput}
                   onChange={(e) => setLngInput(e.target.value)}
                   className="w-full px-3 py-2 rounded-xl bg-slate-100 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-xs font-mono"
@@ -385,8 +389,9 @@ export const LocationPage: React.FC<{
             </div>
 
             <div>
-              <label className="block text-xs text-slate-500 mb-1">Address / Landmark Label</label>
+              <label htmlFor="loc-label" className="block text-xs text-slate-600 dark:text-slate-400 mb-1">Address / Landmark Label</label>
               <input
+                id="loc-label"
                 type="text"
                 value={labelInput}
                 onChange={(e) => setLabelInput(e.target.value)}

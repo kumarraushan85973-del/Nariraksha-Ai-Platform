@@ -88,12 +88,28 @@ export function createApp() {
   // Optional single-service production mode (Render Web Service serving built React frontend)
   const frontendDist = path.resolve(__dirname, '..', '..', '..', 'frontend', 'dist');
   if (env.serveFrontend && fs.existsSync(frontendDist)) {
-    app.use(express.static(frontendDist));
+    app.use(
+      '/assets',
+      express.static(path.join(frontendDist, 'assets'), {
+        maxAge: '1y',
+        immutable: true,
+      })
+    );
+    app.use(
+      express.static(frontendDist, {
+        setHeaders: (res, filePath) => {
+          if (filePath.endsWith('.html')) {
+            res.setHeader('Cache-Control', 'no-cache');
+          }
+        },
+      })
+    );
     app.use((req, res, next) => {
       if (req.path.startsWith('/api') || req.path.startsWith('/socket.io')) {
         next();
         return;
       }
+      res.setHeader('Cache-Control', 'no-cache');
       res.sendFile(path.join(frontendDist, 'index.html'));
     });
   }

@@ -348,6 +348,7 @@ export const VoiceMonitorPage: React.FC<{
             <form onSubmit={handleAddKeyword} className="flex gap-2">
               <input
                 type="text"
+                aria-label="New emergency keyword phrase"
                 value={newKeyword}
                 onChange={(e) => setNewKeyword(e.target.value)}
                 placeholder="Add set keyword (e.g. 'help me now')..."
@@ -394,9 +395,10 @@ export const VoiceMonitorPage: React.FC<{
           </div>
 
           <form onSubmit={runManualPhrase} className="pt-2 border-t border-slate-200 dark:border-slate-800 space-y-2">
-            <label className="block text-xs font-semibold text-slate-500">Test Custom Phrase (EN / HI)</label>
+            <label htmlFor="voice-custom-phrase" className="block text-xs font-semibold text-slate-600 dark:text-slate-400">Test Custom Phrase (EN / HI)</label>
             <div className="flex gap-2">
               <input
+                id="voice-custom-phrase"
                 type="text"
                 value={customPhrase}
                 onChange={(e) => setCustomPhrase(e.target.value)}

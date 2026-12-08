@@ -4,11 +4,33 @@ import { logger } from '../config/logger';
 import { getDb } from '../db';
 import { AppError } from '../middleware/errorHandler';
 import { MessageModel } from '../models/Message';
+import { toIsoString } from '../utils/security';
+import { TtlCache } from '../utils/ttlCache';
 import { notificationService } from './notifications/notificationService';
 import type { NotificationChannel, NotificationContact, NotificationDeliveryResult } from './notifications/types';
 import { sendGlobalSms } from './smsService';
 import { emitToUser } from './socketService';
 import { sendTemplateViaWhatsAppCloud } from './whatsappService';
+
+export interface UserSettingsDto {
+  userId: string;
+  customKeywords: string[];
+  confidenceThreshold: number;
+  countdownSeconds: number;
+  activeAiProvider: string;
+  consentCloudAudio: boolean;
+  autoRecordSosEvidence: boolean;
+  autoShareLiveLocation: boolean;
+  sosRecordingDurationSeconds: number;
+  testMode: boolean;
+  preferredLanguage: 'en' | 'hi' | 'bilingual';
+}
+
+const userSettingsCache = new TtlCache<UserSettingsDto>(15_000, 1000);
+
+export function invalidateUserSettingsCache(userId: string): void {
+  userSettingsCache.delete(userId);
+}
 
 export async function assertUserExists(userId: string): Promise<void> {
   const db = getDb();
@@ -118,7 +140,12 @@ export interface EmergencyTriggerInput {
   liveGpsContactIds?: string[];
 }
 
-export async function getUserSettings(userId: string) {
+export async function getUserSettings(userId: string): Promise<UserSettingsDto> {
+  const cached = userSettingsCache.get(userId);
+  if (cached) {
+    return cached;
+  }
+
   const db = getDb();
   const res = await db.query<{
     user_id: string;
@@ -165,7 +192,7 @@ export async function getUserSettings(userId: string) {
       ? Math.round(rawDuration)
       : env.defaultSosRecordingSeconds;
 
-  return {
+  const dto: UserSettingsDto = {
     userId: row.user_id,
     customKeywords,
     confidenceThreshold: Number(row.confidence_threshold),
@@ -180,6 +207,8 @@ export async function getUserSettings(userId: string) {
     testMode: Boolean(row.test_mode),
     preferredLanguage: row.preferred_language as 'en' | 'hi' | 'bilingual',
   };
+  userSettingsCache.set(userId, dto);
+  return dto;
 }
 
 export async function getLatestLocation(userId: string) {
@@ -762,4 +791,151 @@ export async function updateEmergencyGpsRecipients(
   );
   if (res.rowCount === 0) return null;
   return { alertId, liveGpsContactIds: contactIds };
+}
+
+export interface EmergencyAlertRow {
+  id: string;
+  detection_event_id?: string | null;
+  trigger_type: string;
+  detected_keyword: string | null;
+  sound_category: string;
+  confidence: number;
+  status: string;
+  countdown_seconds: number;
+  test_mode: boolean | number;
+  latitude: number | null;
+  longitude: number | null;
+  maps_url: string | null;
+  cancellation_reason: string | null;
+  triggered_at: string | Date;
+  resolved_at: string | Date | null;
+}
+
+/**
+ * Hydrates emergency_alerts rows with deliveries, evidence, and live GPS trails using
+ * 3 batched queries instead of 3*N per-alert queries (eliminates N+1 latency).
+ */
+export async function hydrateAlertsWithDetails(alertRows: EmergencyAlertRow[]) {
+  if (alertRows.length === 0) return [];
+
+  const db = getDb();
+  const alertIds = alertRows.map((a) => String(a.id));
+  const placeholders = alertIds.map((_, idx) => `$${idx + 1}`).join(', ');
+
+  const [deliveriesRes, evidenceRes, trailRes] = await Promise.all([
+    db.query<{
+      id: string;
+      alert_id: string;
+      contact_id: string | null;
+      contact_name: string;
+      channel: string;
+      provider: string;
+      status: string;
+      provider_message_id: string | null;
+      error_message: string | null;
+      attempted_at: string | Date;
+    }>(
+      `SELECT id, alert_id, contact_id, contact_name, channel, provider, status, provider_message_id, error_message, attempted_at
+       FROM alert_deliveries WHERE alert_id IN (${placeholders})`,
+      alertIds
+    ),
+    db.query<{
+      id: string;
+      alert_id: string;
+      media_type: 'video_audio' | 'audio_only';
+      mime_type: string;
+      size_bytes: number;
+      duration_ms: number;
+      recorded_at: string | Date;
+    }>(
+      `SELECT id, alert_id, media_type, mime_type, size_bytes, duration_ms, recorded_at
+       FROM emergency_evidence WHERE alert_id IN (${placeholders}) ORDER BY recorded_at DESC`,
+      alertIds
+    ),
+    db.query<{
+      id: string;
+      alert_id: string;
+      latitude: number;
+      longitude: number;
+      accuracy: number | null;
+      maps_url: string;
+      source: string;
+      recorded_at: string | Date;
+    }>(
+      `SELECT id, alert_id, latitude, longitude, accuracy, maps_url, source, recorded_at
+       FROM emergency_location_updates WHERE alert_id IN (${placeholders}) ORDER BY recorded_at DESC`,
+      alertIds
+    ),
+  ]);
+
+  const deliveriesByAlert = new Map<string, Array<Record<string, unknown>>>();
+  for (const d of deliveriesRes.rows) {
+    const list = deliveriesByAlert.get(d.alert_id) || [];
+    list.push({
+      id: d.id,
+      contactId: d.contact_id,
+      contactName: d.contact_name,
+      channel: d.channel,
+      provider: d.provider,
+      status: d.status,
+      providerMessageId: d.provider_message_id,
+      errorMessage: d.error_message,
+      attemptedAt: toIsoString(d.attempted_at),
+    });
+    deliveriesByAlert.set(d.alert_id, list);
+  }
+
+  const evidenceByAlert = new Map<string, Array<Record<string, unknown>>>();
+  for (const e of evidenceRes.rows) {
+    const list = evidenceByAlert.get(e.alert_id) || [];
+    list.push({
+      id: e.id,
+      alertId: e.alert_id,
+      mediaType: e.media_type,
+      mimeType: e.mime_type,
+      sizeBytes: Number(e.size_bytes),
+      durationMs: Number(e.duration_ms),
+      recordedAt: toIsoString(e.recorded_at),
+    });
+    evidenceByAlert.set(e.alert_id, list);
+  }
+
+  const trailByAlert = new Map<string, Array<Record<string, unknown>>>();
+  for (const pt of trailRes.rows) {
+    const list = trailByAlert.get(pt.alert_id) || [];
+    if (list.length < 50) {
+      list.push({
+        id: pt.id,
+        alertId: pt.alert_id,
+        latitude: Number(pt.latitude),
+        longitude: Number(pt.longitude),
+        accuracy: pt.accuracy !== null ? Number(pt.accuracy) : null,
+        mapsUrl: pt.maps_url,
+        source: pt.source,
+        recordedAt: toIsoString(pt.recorded_at),
+      });
+      trailByAlert.set(pt.alert_id, list);
+    }
+  }
+
+  return alertRows.map((a) => ({
+    id: a.id,
+    detectionEventId: a.detection_event_id ?? null,
+    triggerType: a.trigger_type,
+    detectedKeyword: a.detected_keyword,
+    soundCategory: a.sound_category,
+    confidence: Number(a.confidence),
+    status: a.status,
+    countdownSeconds: Number(a.countdown_seconds),
+    testMode: Boolean(a.test_mode),
+    latitude: a.latitude !== null ? Number(a.latitude) : null,
+    longitude: a.longitude !== null ? Number(a.longitude) : null,
+    mapsUrl: a.maps_url,
+    cancellationReason: a.cancellation_reason,
+    triggeredAt: toIsoString(a.triggered_at),
+    resolvedAt: a.resolved_at ? toIsoString(a.resolved_at) : null,
+    evidence: evidenceByAlert.get(a.id) || [],
+    locationTrail: trailByAlert.get(a.id) || [],
+    deliveries: deliveriesByAlert.get(a.id) || [],
+  }));
 }

@@ -57,27 +57,31 @@ export const AuthScreen: React.FC = () => {
           </button>
         </div>
 
-        <div className="flex rounded-xl bg-slate-800 p-1 mb-5 text-xs font-semibold">
+        <div role="tablist" aria-label="Authentication mode" className="flex rounded-xl bg-slate-800 p-1 mb-5 text-xs font-semibold">
           <button
             type="button"
+            role="tab"
+            aria-selected={mode === 'login'}
             onClick={() => {
               setMode('login');
               setError(null);
             }}
             className={`flex-1 py-2 rounded-lg transition ${
-              mode === 'login' ? 'bg-slate-700 text-white' : 'text-slate-400 hover:text-white'
+              mode === 'login' ? 'bg-slate-700 text-white' : 'text-slate-300 hover:text-white'
             }`}
           >
             Sign In
           </button>
           <button
             type="button"
+            role="tab"
+            aria-selected={mode === 'register'}
             onClick={() => {
               setMode('register');
               setError(null);
             }}
             className={`flex-1 py-2 rounded-lg transition ${
-              mode === 'register' ? 'bg-slate-700 text-white' : 'text-slate-400 hover:text-white'
+              mode === 'register' ? 'bg-slate-700 text-white' : 'text-slate-300 hover:text-white'
             }`}
           >
             Create Account
@@ -85,7 +89,7 @@ export const AuthScreen: React.FC = () => {
         </div>
 
         {error && (
-          <div className="mb-4 p-3 rounded-xl bg-rose-500/15 border border-rose-500/30 text-xs text-rose-300">
+          <div role="alert" className="mb-4 p-3 rounded-xl bg-rose-500/15 border border-rose-500/30 text-xs text-rose-200">
             {error}
           </div>
         )}
@@ -93,11 +97,13 @@ export const AuthScreen: React.FC = () => {
         <form onSubmit={handleSubmit} className="space-y-3.5">
           {mode === 'register' && (
             <div>
-              <label className="block text-xs text-slate-400 mb-1">Full Name</label>
+              <label htmlFor="auth-name" className="block text-xs text-slate-300 mb-1">Full Name</label>
               <div className="relative">
-                <User className="w-4 h-4 text-slate-500 absolute left-3 top-3" />
+                <User className="w-4 h-4 text-slate-400 absolute left-3 top-3" aria-hidden="true" />
                 <input
+                  id="auth-name"
                   type="text"
+                  autoComplete="name"
                   required
                   value={name}
                   onChange={(e) => setName(e.target.value)}
@@ -109,11 +115,13 @@ export const AuthScreen: React.FC = () => {
           )}
 
           <div>
-            <label className="block text-xs text-slate-400 mb-1">Email</label>
+            <label htmlFor="auth-email" className="block text-xs text-slate-300 mb-1">Email</label>
             <div className="relative">
-              <Mail className="w-4 h-4 text-slate-500 absolute left-3 top-3" />
+              <Mail className="w-4 h-4 text-slate-400 absolute left-3 top-3" aria-hidden="true" />
               <input
+                id="auth-email"
                 type="email"
+                autoComplete="email"
                 required
                 value={email}
                 onChange={(e) => setEmail(e.target.value)}
@@ -124,11 +132,13 @@ export const AuthScreen: React.FC = () => {
           </div>
 
           <div>
-            <label className="block text-xs text-slate-400 mb-1">Password</label>
+            <label htmlFor="auth-password" className="block text-xs text-slate-300 mb-1">Password</label>
             <div className="relative">
-              <Lock className="w-4 h-4 text-slate-500 absolute left-3 top-3" />
+              <Lock className="w-4 h-4 text-slate-400 absolute left-3 top-3" aria-hidden="true" />
               <input
+                id="auth-password"
                 type="password"
+                autoComplete={mode === 'login' ? 'current-password' : 'new-password'}
                 required
                 minLength={8}
                 value={password}

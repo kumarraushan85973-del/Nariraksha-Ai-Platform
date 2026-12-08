@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useRef, useState } from 'react';
+import React, { Suspense, lazy, useCallback, useEffect, useRef, useState } from 'react';
 import { AuthScreen } from './components/AuthScreen';
 import {
   EmergencyCountdownModal,
@@ -7,16 +7,43 @@ import {
 import { Layout, type NavTab } from './components/Layout';
 import { AuthProvider, useAuth } from './context/AuthContext';
 import { ThemeProvider } from './context/ThemeContext';
-import { ContactsPage } from './pages/ContactsPage';
 import { DashboardPage } from './pages/DashboardPage';
-import { DirectMessagingPage } from './pages/DirectMessagingPage';
-import { EvidenceVaultPage } from './pages/EvidenceVaultPage';
-import { HistoryAnalyticsPage } from './pages/HistoryAnalyticsPage';
-import { IntegrationsPage } from './pages/IntegrationsPage';
-import { LocationPage } from './pages/LocationPage';
-import { TestingSuitePage } from './pages/TestingSuitePage';
-import { VoiceMonitorPage } from './pages/VoiceMonitorPage';
 import { ApiError, api } from './services/api';
+
+const ContactsPage = lazy(() =>
+  import('./pages/ContactsPage').then((m) => ({ default: m.ContactsPage }))
+);
+const DirectMessagingPage = lazy(() =>
+  import('./pages/DirectMessagingPage').then((m) => ({ default: m.DirectMessagingPage }))
+);
+const EvidenceVaultPage = lazy(() =>
+  import('./pages/EvidenceVaultPage').then((m) => ({ default: m.EvidenceVaultPage }))
+);
+const HistoryAnalyticsPage = lazy(() =>
+  import('./pages/HistoryAnalyticsPage').then((m) => ({ default: m.HistoryAnalyticsPage }))
+);
+const IntegrationsPage = lazy(() =>
+  import('./pages/IntegrationsPage').then((m) => ({ default: m.IntegrationsPage }))
+);
+const LocationPage = lazy(() =>
+  import('./pages/LocationPage').then((m) => ({ default: m.LocationPage }))
+);
+const TestingSuitePage = lazy(() =>
+  import('./pages/TestingSuitePage').then((m) => ({ default: m.TestingSuitePage }))
+);
+const VoiceMonitorPage = lazy(() =>
+  import('./pages/VoiceMonitorPage').then((m) => ({ default: m.VoiceMonitorPage }))
+);
+
+const TabFallback: React.FC = () => (
+  <div
+    role="status"
+    aria-live="polite"
+    className="rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 p-8 text-center text-sm text-slate-600 dark:text-slate-300"
+  >
+    Loading safety module...
+  </div>
+);
 import {
   createSpeechRecognizer,
   extractAcousticFeatures,
@@ -119,21 +146,35 @@ const NariRakshaWorkspace: React.FC = () => {
   const windowPeakFreqRef = useRef<Uint8Array<ArrayBuffer> | null>(null);
   const settingsRef = useRef(dashboard?.settings);
   settingsRef.current = dashboard?.settings;
+  const refreshInFlightRef = useRef<Promise<void> | null>(null);
+  const triggeringManualRef = useRef<boolean>(false);
+  const lastUiFrameUpdateRef = useRef<number>(0);
 
   const refreshDashboard = useCallback(async () => {
     if (!token) return;
-    try {
-      const data = await api.getDashboard();
-      setDashboard(data);
-      setLiveEvents(data.recentDetections);
-      setLoadError(null);
-    } catch (err) {
-      const msg = err instanceof Error ? err.message : 'Failed to load dashboard';
-      setLoadError(msg);
-      if (msg.toLowerCase().includes('token') || msg.toLowerCase().includes('authentication')) {
-        logout();
-      }
+    if (refreshInFlightRef.current) {
+      return refreshInFlightRef.current;
     }
+
+    const req = (async () => {
+      try {
+        const data = await api.getDashboard();
+        setDashboard(data);
+        setLiveEvents(data.recentDetections);
+        setLoadError(null);
+      } catch (err) {
+        const msg = err instanceof Error ? err.message : 'Failed to load dashboard';
+        setLoadError(msg);
+        if (msg.toLowerCase().includes('token') || msg.toLowerCase().includes('authentication')) {
+          logout();
+        }
+      } finally {
+        refreshInFlightRef.current = null;
+      }
+    })();
+
+    refreshInFlightRef.current = req;
+    return req;
   }, [token, logout]);
 
   useEffect(() => {
@@ -469,6 +510,21 @@ const NariRakshaWorkspace: React.FC = () => {
   stopLiveLocationRef.current = stopLiveLocationShare;
 
   useEffect(() => {
+    if (!token) {
+      void stopVoiceRef.current(true);
+      discardSosRef.current();
+      stopLiveLocationRef.current();
+      activeAlertRef.current = null;
+      setActiveAlert(null);
+      setDashboard(null);
+      setLiveEvents([]);
+      setLiveLocationTrail([]);
+      setLiveLocationCoords(null);
+      setLoadError(null);
+    }
+  }, [token]);
+
+  useEffect(() => {
     return () => {
       void stopVoiceRef.current(true);
       discardSosRef.current();
@@ -565,8 +621,12 @@ const NariRakshaWorkspace: React.FC = () => {
           windowPeakTimeRef.current.set(timeDomain);
           analyser.getByteFrequencyData(windowPeakFreqRef.current);
         }
-        setAudioLevel(Math.min(100, Math.round(rms * 260)));
-        setWaveform(bars);
+        const nowTs = performance.now();
+        if (nowTs - lastUiFrameUpdateRef.current >= 66) {
+          lastUiFrameUpdateRef.current = nowTs;
+          setAudioLevel(Math.min(100, Math.round(rms * 260)));
+          setWaveform(bars);
+        }
         animFrameRef.current = requestAnimationFrame(renderFrame);
       };
       renderFrame();
@@ -665,6 +725,8 @@ const NariRakshaWorkspace: React.FC = () => {
   };
 
   const triggerManualEmergency = async (triggerType: 'manual_sos' | 'test_simulation') => {
+    if (triggeringManualRef.current) return;
+    triggeringManualRef.current = true;
     try {
       const res = await api.detectEmergency({
         triggerType,
@@ -675,6 +737,8 @@ const NariRakshaWorkspace: React.FC = () => {
       setActiveAlert(res.alert);
     } catch (err) {
       setLoadError(err instanceof Error ? err.message : 'Unable to trigger emergency workflow');
+    } finally {
+      triggeringManualRef.current = false;
     }
   };
 
@@ -767,81 +831,83 @@ const NariRakshaWorkspace: React.FC = () => {
         />
       )}
 
-      {activeTab === 'messaging' && (
-        <DirectMessagingPage
-          dashboard={dashboard}
-          onRefreshDashboard={refreshDashboard}
-        />
-      )}
+      <Suspense fallback={<TabFallback />}>
+        {activeTab === 'messaging' && (
+          <DirectMessagingPage
+            dashboard={dashboard}
+            onRefreshDashboard={refreshDashboard}
+          />
+        )}
 
-      {activeTab === 'monitor' && (
-        <VoiceMonitorPage
-          micActive={micActive}
-          micPermission={micPermission}
-          audioLevel={audioLevel}
-          waveform={waveform}
-          liveTranscript={liveTranscript}
-          aiProcessing={aiProcessing}
-          speechStatus={speechStatus}
-          latestFeatures={latestFeatures}
-          liveEvents={liveEvents}
-          settings={dashboard.settings}
-          keywordOnlyMode={keywordOnlyMode}
-          onChangeKeywordOnlyMode={setKeywordOnlyMode}
-          customKeywordsOnly={customKeywordsOnly}
-          onChangeCustomKeywordsOnly={setCustomKeywordsOnly}
-          onRefreshSettings={refreshDashboard}
-          onStartMonitoring={() => void startVoiceMonitoring()}
-          onStopMonitoring={() => void stopVoiceMonitoring()}
-          onDetectionResult={(detection, alert) => {
-            setLiveEvents((prev) => [detection, ...prev].slice(0, 30));
-            if (alert) setActiveAlert(alert);
-            void refreshDashboard();
-          }}
-        />
-      )}
+        {activeTab === 'monitor' && (
+          <VoiceMonitorPage
+            micActive={micActive}
+            micPermission={micPermission}
+            audioLevel={audioLevel}
+            waveform={waveform}
+            liveTranscript={liveTranscript}
+            aiProcessing={aiProcessing}
+            speechStatus={speechStatus}
+            latestFeatures={latestFeatures}
+            liveEvents={liveEvents}
+            settings={dashboard.settings}
+            keywordOnlyMode={keywordOnlyMode}
+            onChangeKeywordOnlyMode={setKeywordOnlyMode}
+            customKeywordsOnly={customKeywordsOnly}
+            onChangeCustomKeywordsOnly={setCustomKeywordsOnly}
+            onRefreshSettings={refreshDashboard}
+            onStartMonitoring={() => void startVoiceMonitoring()}
+            onStopMonitoring={() => void stopVoiceMonitoring()}
+            onDetectionResult={(detection, alert) => {
+              setLiveEvents((prev) => [detection, ...prev].slice(0, 30));
+              if (alert) setActiveAlert(alert);
+              void refreshDashboard();
+            }}
+          />
+        )}
 
-      {activeTab === 'evidence' && (
-        <EvidenceVaultPage
-          evidence={dashboard.recentEvidence || []}
-          onRefresh={refreshDashboard}
-        />
-      )}
+        {activeTab === 'evidence' && (
+          <EvidenceVaultPage
+            evidence={dashboard.recentEvidence || []}
+            onRefresh={refreshDashboard}
+          />
+        )}
 
-      {activeTab === 'contacts' && (
-        <ContactsPage contacts={dashboard.trustedContacts} onRefresh={refreshDashboard} />
-      )}
+        {activeTab === 'contacts' && (
+          <ContactsPage contacts={dashboard.trustedContacts} onRefresh={refreshDashboard} />
+        )}
 
-      {activeTab === 'location' && (
-        <LocationPage
-          location={dashboard.latestLocation}
-          contacts={dashboard.trustedContacts}
-          online={online}
-          liveLocationActive={liveLocationActive}
-          liveLocationTrail={
-            liveLocationTrail.length > 0
-              ? liveLocationTrail
-              : dashboard.recentAlerts[0]?.locationTrail || []
-          }
-          onStopLiveLocation={stopLiveLocationShare}
-          onLocationUpdated={(loc) => {
-            setDashboard((prev) => (prev ? { ...prev, latestLocation: loc } : prev));
-          }}
-        />
-      )}
+        {activeTab === 'location' && (
+          <LocationPage
+            location={dashboard.latestLocation}
+            contacts={dashboard.trustedContacts}
+            online={online}
+            liveLocationActive={liveLocationActive}
+            liveLocationTrail={
+              liveLocationTrail.length > 0
+                ? liveLocationTrail
+                : dashboard.recentAlerts[0]?.locationTrail || []
+            }
+            onStopLiveLocation={stopLiveLocationShare}
+            onLocationUpdated={(loc) => {
+              setDashboard((prev) => (prev ? { ...prev, latestLocation: loc } : prev));
+            }}
+          />
+        )}
 
-      {activeTab === 'analytics' && <HistoryAnalyticsPage dashboard={dashboard} />}
+        {activeTab === 'analytics' && <HistoryAnalyticsPage dashboard={dashboard} />}
 
-      {activeTab === 'integrations' && (
-        <IntegrationsPage
-          settings={dashboard.settings}
-          aiProviders={dashboard.integrations.aiProviders}
-          notificationProviders={dashboard.integrations.notificationProviders}
-          onRefresh={refreshDashboard}
-        />
-      )}
+        {activeTab === 'integrations' && (
+          <IntegrationsPage
+            settings={dashboard.settings}
+            aiProviders={dashboard.integrations.aiProviders}
+            notificationProviders={dashboard.integrations.notificationProviders}
+            onRefresh={refreshDashboard}
+          />
+        )}
 
-      {activeTab === 'testing' && <TestingSuitePage onRefreshDashboard={refreshDashboard} />}
+        {activeTab === 'testing' && <TestingSuitePage onRefreshDashboard={refreshDashboard} />}
+      </Suspense>
 
       <EmergencyCountdownModal
         alert={activeAlert}

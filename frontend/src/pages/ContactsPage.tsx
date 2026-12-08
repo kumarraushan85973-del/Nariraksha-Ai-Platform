@@ -126,6 +126,8 @@ export const ContactsPage: React.FC<{
 
       {feedback && (
         <div
+          role={feedback.tone === 'red' ? 'alert' : 'status'}
+          aria-live="polite"
           className={`p-3.5 rounded-xl border text-sm ${
             feedback.tone === 'green'
               ? 'bg-emerald-500/10 border-emerald-500/30 text-emerald-700 dark:text-emerald-300'
@@ -143,15 +145,17 @@ export const ContactsPage: React.FC<{
           className="rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 p-5 space-y-3.5 h-fit"
         >
           <h3 className="font-display font-bold text-base flex items-center gap-2">
-            <Plus className="w-4 h-4 text-rose-500" />
+            <Plus className="w-4 h-4 text-rose-500" aria-hidden="true" />
             {editingId ? 'Edit Trusted Contact' : 'Add Trusted Contact'}
           </h3>
 
           <div>
-            <label className="block text-xs text-slate-500 mb-1">Full Name</label>
+            <label htmlFor="contact-name" className="block text-xs text-slate-600 dark:text-slate-400 mb-1">Full Name</label>
             <input
+              id="contact-name"
               type="text"
               required
+              minLength={2}
               value={name}
               onChange={(e) => setName(e.target.value)}
               placeholder="Priya Sharma"
@@ -160,10 +164,12 @@ export const ContactsPage: React.FC<{
           </div>
 
           <div>
-            <label className="block text-xs text-slate-500 mb-1">Phone Number</label>
+            <label htmlFor="contact-phone" className="block text-xs text-slate-600 dark:text-slate-400 mb-1">Phone Number</label>
             <input
-              type="text"
+              id="contact-phone"
+              type="tel"
               required
+              minLength={6}
               value={phone}
               onChange={(e) => setPhone(e.target.value)}
               placeholder="+91-9876543210"
@@ -172,8 +178,9 @@ export const ContactsPage: React.FC<{
           </div>
 
           <div>
-            <label className="block text-xs text-slate-500 mb-1">Email Address</label>
+            <label htmlFor="contact-email" className="block text-xs text-slate-600 dark:text-slate-400 mb-1">Email Address</label>
             <input
+              id="contact-email"
               type="email"
               required
               value={email}
@@ -184,10 +191,12 @@ export const ContactsPage: React.FC<{
           </div>
 
           <div>
-            <label className="block text-xs text-slate-500 mb-1">Relationship</label>
+            <label htmlFor="contact-relationship" className="block text-xs text-slate-600 dark:text-slate-400 mb-1">Relationship</label>
             <input
+              id="contact-relationship"
               type="text"
               required
+              minLength={2}
               value={relationship}
               onChange={(e) => setRelationship(e.target.value)}
               placeholder="Sister / Parent / Friend"
@@ -196,8 +205,9 @@ export const ContactsPage: React.FC<{
           </div>
 
           <div>
-            <label className="block text-xs text-slate-500 mb-1">Preferred Alert Method</label>
+            <label htmlFor="contact-method" className="block text-xs text-slate-600 dark:text-slate-400 mb-1">Preferred Alert Method</label>
             <select
+              id="contact-method"
               value={preferredMethod}
               onChange={(e) => setPreferredMethod(e.target.value as NotificationChannel)}
               className="w-full px-3 py-2 rounded-xl bg-slate-100 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-sm"
@@ -268,7 +278,8 @@ export const ContactsPage: React.FC<{
                     <button
                       type="button"
                       onClick={() => void toggleLiveGps(c)}
-                      className="focus:outline-none"
+                      aria-pressed={Boolean(c.shareLiveGps)}
+                      aria-label={`Toggle Live GPS sharing for ${c.name}`}
                       title="Toggle whether this person receives Live GPS by default"
                     >
                       <StatusBadge
@@ -282,7 +293,7 @@ export const ContactsPage: React.FC<{
                       <StatusBadge tone="slate" label="Emergency Only" />
                     )}
                   </div>
-                  <div className="text-xs text-slate-500 dark:text-slate-400">
+                  <div className="text-xs text-slate-600 dark:text-slate-400">
                     {c.relationship} • {c.phone} • {c.email}
                   </div>
                 </div>
@@ -299,23 +310,25 @@ export const ContactsPage: React.FC<{
                     }
                     className="px-3 py-1.5 rounded-xl border border-slate-200 dark:border-slate-700 text-xs font-semibold flex items-center gap-1.5 hover:bg-slate-100 dark:hover:bg-slate-800 disabled:opacity-40"
                   >
-                    <BellRing className="w-3.5 h-3.5 text-amber-500" /> Test Alert
+                    <BellRing className="w-3.5 h-3.5 text-amber-500" aria-hidden="true" /> Test Alert
                   </button>
                   <button
                     type="button"
                     onClick={() => startEdit(c)}
+                    aria-label={`Edit ${c.name}`}
                     className="p-2 rounded-xl border border-slate-200 dark:border-slate-700 hover:bg-slate-100 dark:hover:bg-slate-800"
                     title="Edit"
                   >
-                    <Edit3 className="w-4 h-4" />
+                    <Edit3 className="w-4 h-4" aria-hidden="true" />
                   </button>
                   <button
                     type="button"
                     onClick={() => handleDelete(c.id)}
+                    aria-label={`Delete ${c.name}`}
                     className="p-2 rounded-xl border border-rose-500/30 text-rose-500 hover:bg-rose-500/10"
                     title="Delete"
                   >
-                    <Trash2 className="w-4 h-4" />
+                    <Trash2 className="w-4 h-4" aria-hidden="true" />
                   </button>
                 </div>
               </div>

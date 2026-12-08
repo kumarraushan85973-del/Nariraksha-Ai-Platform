@@ -5,9 +5,16 @@ import { getDb } from '../db';
 import { type AuthenticatedRequest, requireAuth } from '../middleware/auth';
 import { validateBody } from '../middleware/validate';
 import { aiOrchestrator } from '../services/ai/aiOrchestrator';
-import { getLatestLocation, getSosLocationTrail, getUserSettings } from '../services/emergencyService';
-import { getEvidenceForAlert, listAllEvidenceForUser } from '../services/evidenceService';
+import {
+  type EmergencyAlertRow,
+  getLatestLocation,
+  getUserSettings,
+  hydrateAlertsWithDetails,
+  invalidateUserSettingsCache,
+} from '../services/emergencyService';
+import { listAllEvidenceForUser } from '../services/evidenceService';
 import { notificationService } from '../services/notifications/notificationService';
+import { toIsoString } from '../utils/security';
 
 const router = Router();
 
@@ -48,9 +55,10 @@ router.get('/dashboard', requireAuth, async (req: AuthenticatedRequest, res, nex
         "SELECT * FROM voice_sessions WHERE user_id = $1 AND status = 'active' ORDER BY started_at DESC LIMIT 1",
         [userId]
       ),
-      db.query('SELECT * FROM emergency_alerts WHERE user_id = $1 ORDER BY triggered_at DESC LIMIT 10', [
-        userId,
-      ]),
+      db.query<EmergencyAlertRow>(
+        'SELECT * FROM emergency_alerts WHERE user_id = $1 ORDER BY triggered_at DESC LIMIT 10',
+        [userId]
+      ),
       db.query('SELECT * FROM detection_events WHERE user_id = $1 ORDER BY created_at DESC LIMIT 15', [
         userId,
       ]),
@@ -86,46 +94,10 @@ router.get('/dashboard', requireAuth, async (req: AuthenticatedRequest, res, nex
       preferredMethod: c.preferred_method,
       isTestContact: Boolean(c.is_test_contact),
       shareLiveGps: c.share_live_gps === undefined ? true : Boolean(c.share_live_gps),
-      createdAt: c.created_at,
+      createdAt: toIsoString(c.created_at),
     }));
 
-    const recentAlerts = await Promise.all(
-      recentAlertsRes.rows.map(async (a) => {
-        const [deliv, evidence, locationTrail] = await Promise.all([
-          db.query('SELECT * FROM alert_deliveries WHERE alert_id = $1', [a.id]),
-          getEvidenceForAlert(String(a.id)),
-          getSosLocationTrail(String(a.id)),
-        ]);
-        return {
-          id: a.id,
-          triggerType: a.trigger_type,
-          detectedKeyword: a.detected_keyword,
-          soundCategory: a.sound_category,
-          confidence: Number(a.confidence),
-          status: a.status,
-          countdownSeconds: Number(a.countdown_seconds),
-          testMode: Boolean(a.test_mode),
-          latitude: a.latitude !== null ? Number(a.latitude) : null,
-          longitude: a.longitude !== null ? Number(a.longitude) : null,
-          mapsUrl: a.maps_url,
-          cancellationReason: a.cancellation_reason,
-          triggeredAt: a.triggered_at,
-          resolvedAt: a.resolved_at,
-          evidence,
-          locationTrail,
-          deliveries: deliv.rows.map((d) => ({
-            id: d.id,
-            contactName: d.contact_name,
-            channel: d.channel,
-            provider: d.provider,
-            status: d.status,
-            providerMessageId: d.provider_message_id,
-            errorMessage: d.error_message,
-            attemptedAt: d.attempted_at,
-          })),
-        };
-      })
-    );
+    const recentAlerts = await hydrateAlertsWithDetails(recentAlertsRes.rows);
 
     const activeSession = activeSessionRes.rows[0]
       ? {
@@ -297,6 +269,7 @@ router.put('/settings', requireAuth, validateBody(settingsUpdateSchema), async (
       );
     }
 
+    invalidateUserSettingsCache(userId);
     res.json({ settings: { userId, ...nextSettings } });
   } catch (err) {
     next(err);

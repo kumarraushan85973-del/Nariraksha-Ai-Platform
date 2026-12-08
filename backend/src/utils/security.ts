@@ -120,3 +120,13 @@ export function parseBoundedLimit(raw: unknown, fallback = 50, max = 100): numbe
   }
   return Math.min(max, Math.floor(parsed));
 }
+
+/**
+ * Normalizes SQLite string timestamps and PostgreSQL Date objects into ISO-8601 strings.
+ */
+export function toIsoString(value: unknown): string {
+  if (value instanceof Date) {
+    return value.toISOString();
+  }
+  return String(value ?? '');
+}

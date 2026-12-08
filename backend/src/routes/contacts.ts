@@ -3,7 +3,7 @@ import { v4 as uuidv4 } from 'uuid';
 import { z } from 'zod';
 import { getDb } from '../db';
 import { type AuthenticatedRequest, requireAuth } from '../middleware/auth';
-import { validateBody } from '../middleware/validate';
+import { validateBody, validateParamId } from '../middleware/validate';
 import { getLatestLocation, getUserSettings } from '../services/emergencyService';
 import { notificationService } from '../services/notifications/notificationService';
 import type { NotificationChannel } from '../services/notifications/types';
@@ -81,7 +81,7 @@ router.post('/', requireAuth, validateBody(contactSchema), async (req: Authentic
   }
 });
 
-router.put('/:id', requireAuth, validateBody(contactSchema.partial()), async (req: AuthenticatedRequest, res, next) => {
+router.put('/:id', requireAuth, validateParamId('id'), validateBody(contactSchema.partial()), async (req: AuthenticatedRequest, res, next) => {
   try {
     const db = getDb();
     const existingRes = await db.query(
@@ -124,7 +124,7 @@ router.put('/:id', requireAuth, validateBody(contactSchema.partial()), async (re
   }
 });
 
-router.delete('/:id', requireAuth, async (req: AuthenticatedRequest, res, next) => {
+router.delete('/:id', requireAuth, validateParamId('id'), async (req: AuthenticatedRequest, res, next) => {
   try {
     const db = getDb();
     const result = await db.query(
@@ -141,7 +141,7 @@ router.delete('/:id', requireAuth, async (req: AuthenticatedRequest, res, next) 
   }
 });
 
-router.post('/:id/test', requireAuth, async (req: AuthenticatedRequest, res, next) => {
+router.post('/:id/test', requireAuth, validateParamId('id'), async (req: AuthenticatedRequest, res, next) => {
   try {
     const db = getDb();
     const contactRes = await db.query(

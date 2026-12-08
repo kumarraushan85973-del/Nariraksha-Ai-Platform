@@ -49,4 +49,47 @@ describe('Frontend Recording & Acoustic DSP Utilities', () => {
     assert.equal(features.highFreqRatio, 1);
     assert.equal(features.durationMs, 2000);
   });
+
+  it('Handles 401 unauthorized callbacks safely without triggering logout on login failures', async () => {
+    const mockStorage = new Map<string, string>();
+    mockStorage.set('nariraksha_token', 'stale-jwt');
+    (globalThis as unknown as { localStorage: Storage }).localStorage = {
+      getItem: (k: string) => mockStorage.get(k) ?? null,
+      setItem: (k: string, v: string) => { mockStorage.set(k, v); },
+      removeItem: (k: string) => { mockStorage.delete(k); },
+      clear: () => { mockStorage.clear(); },
+      key: () => null,
+      length: 0,
+    };
+    const { api, ApiError, setUnauthorizedHandler } = await import('../src/services/api.ts');
+
+    const originalFetch = globalThis.fetch;
+    let unauthorizedCalls = 0;
+    setUnauthorizedHandler(() => {
+      unauthorizedCalls += 1;
+    });
+
+    globalThis.fetch = (async () =>
+      new Response(JSON.stringify({ error: 'Invalid credentials', code: 'INVALID_CREDENTIALS' }), {
+        status: 401,
+        headers: { 'Content-Type': 'application/json' },
+      })) as typeof fetch;
+
+    await assert.rejects(() => api.login('a@b.com', 'wrongpass'), ApiError);
+    assert.equal(unauthorizedCalls, 0);
+
+    globalThis.fetch = (async () =>
+      new Response(JSON.stringify({ error: 'Session missing', code: 'AUTH_USER_NOT_FOUND' }), {
+        status: 401,
+        headers: { 'Content-Type': 'application/json' },
+      })) as typeof fetch;
+
+    await assert.rejects(() => api.getDashboard(), (err: unknown) => {
+      return err instanceof ApiError && err.status === 401 && err.code === 'AUTH_USER_NOT_FOUND';
+    });
+    assert.equal(unauthorizedCalls, 1);
+
+    setUnauthorizedHandler(null);
+    globalThis.fetch = originalFetch;
+  });
 });

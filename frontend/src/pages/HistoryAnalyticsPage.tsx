@@ -1,5 +1,5 @@
-import { Film, Mic, Play, Search } from 'lucide-react';
-import React, { useEffect, useMemo, useState } from 'react';
+import { Search } from 'lucide-react';
+import React, { useMemo, useState } from 'react';
 import {
   Bar,
   BarChart,
@@ -12,80 +12,11 @@ import {
   XAxis,
   YAxis,
 } from 'recharts';
+import { EvidenceMediaPreview } from '../components/EvidenceMediaPreview';
 import { StatusBadge } from '../components/StatusBadge';
-import { api } from '../services/api';
-import { formatDurationSeconds } from '../services/evidenceRecorder';
-import type { DashboardPayload, EmergencyEvidence } from '../types';
+import type { DashboardPayload } from '../types';
 
 const COLORS = ['#e11d48', '#f59e0b', '#6366f1', '#10b981', '#64748b'];
-
-const EvidenceClipCard: React.FC<{ item: EmergencyEvidence }> = ({ item }) => {
-  const [blobUrl, setBlobUrl] = useState<string | null>(null);
-  const [loading, setLoading] = useState(false);
-  const [error, setError] = useState<string | null>(null);
-
-  useEffect(() => {
-    return () => {
-      if (blobUrl) {
-        URL.revokeObjectURL(blobUrl);
-      }
-    };
-  }, [blobUrl]);
-
-  const loadClip = async () => {
-    setLoading(true);
-    setError(null);
-    try {
-      const url = await api.fetchEvidenceBlobUrl(item.id);
-      setBlobUrl(url);
-    } catch (err) {
-      setError(err instanceof Error ? err.message : 'Unable to load clip');
-    } finally {
-      setLoading(false);
-    }
-  };
-
-  return (
-    <div className="p-2.5 rounded-lg bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 space-y-2">
-      <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
-        <span className="inline-flex items-center gap-1.5 font-semibold">
-          {item.mediaType === 'video_audio' ? (
-            <Film className="w-3.5 h-3.5 text-rose-500" />
-          ) : (
-            <Mic className="w-3.5 h-3.5 text-indigo-500" />
-          )}
-          {item.mediaType === 'video_audio' ? 'SOS Camera + Audio Clip' : 'SOS Audio Clip'} (
-          {formatDurationSeconds(Math.max(1, Math.round(item.durationMs / 1000)))} •{' '}
-          {Math.round(item.sizeBytes / 1024)} KB)
-        </span>
-        {!blobUrl && (
-          <button
-            type="button"
-            disabled={loading}
-            onClick={loadClip}
-            className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-rose-600 text-white text-[11px] font-semibold hover:bg-rose-500 disabled:opacity-50"
-          >
-            <Play className="w-3 h-3" /> {loading ? 'Loading...' : 'Play Evidence'}
-          </button>
-        )}
-      </div>
-      {error && <p className="text-[11px] text-rose-500">{error}</p>}
-      {blobUrl &&
-        (item.mediaType === 'video_audio' ? (
-          <video
-            controls
-            autoPlay
-            playsInline
-            preload="metadata"
-            src={blobUrl}
-            className="w-full max-h-56 rounded-lg bg-black"
-          />
-        ) : (
-          <audio controls autoPlay src={blobUrl} className="w-full" />
-        ))}
-    </div>
-  );
-};
 
 export const HistoryAnalyticsPage: React.FC<{
   dashboard: DashboardPayload;
@@ -220,9 +151,10 @@ export const HistoryAnalyticsPage: React.FC<{
       {/* Search & Filters */}
       <div className="rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 p-4 flex flex-wrap gap-3 items-center">
         <div className="relative flex-1 min-w-[220px]">
-          <Search className="w-4 h-4 text-slate-400 absolute left-3 top-2.5" />
+          <Search className="w-4 h-4 text-slate-400 absolute left-3 top-2.5" aria-hidden="true" />
           <input
             type="text"
+            aria-label="Search transcripts, keywords, or alert status"
             value={search}
             onChange={(e) => setSearch(e.target.value)}
             placeholder="Search transcripts, keywords, status..."
@@ -231,6 +163,7 @@ export const HistoryAnalyticsPage: React.FC<{
         </div>
 
         <select
+          aria-label="Filter by alert status"
           value={statusFilter}
           onChange={(e) => setStatusFilter(e.target.value)}
           className="px-3 py-2 rounded-xl bg-slate-100 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-sm"
@@ -243,6 +176,7 @@ export const HistoryAnalyticsPage: React.FC<{
         </select>
 
         <select
+          aria-label="Filter by audio event category"
           value={categoryFilter}
           onChange={(e) => setCategoryFilter(e.target.value)}
           className="px-3 py-2 rounded-xl bg-slate-100 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-sm"
@@ -304,7 +238,7 @@ export const HistoryAnalyticsPage: React.FC<{
               {a.evidence && a.evidence.length > 0 && (
                 <div className="space-y-2 pt-2">
                   {a.evidence.map((ev) => (
-                    <EvidenceClipCard key={ev.id} item={ev} />
+                    <EvidenceMediaPreview key={ev.id} item={ev} compact />
                   ))}
                 </div>
               )}

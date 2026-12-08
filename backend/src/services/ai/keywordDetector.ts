@@ -4,38 +4,55 @@ interface KeywordRule {
   phrase: string;
   weight: number;
   lang: 'en' | 'hi';
+  isDevanagari: boolean;
+  regex?: RegExp;
+}
+
+function compileRule(phrase: string, weight: number, lang: 'en' | 'hi'): KeywordRule {
+  const isDevanagari = /[\u0900-\u097F]/.test(phrase);
+  if (isDevanagari) {
+    return { phrase, weight, lang, isDevanagari: true };
+  }
+  const escaped = phrase.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  return {
+    phrase,
+    weight,
+    lang,
+    isDevanagari: false,
+    regex: new RegExp(`(?:^|\\s)${escaped}(?:$|\\s)`, 'i'),
+  };
 }
 
 const CORE_EMERGENCY_RULES: KeywordRule[] = [
   // English high-priority emergency phrases
-  { phrase: 'save me', weight: 0.92, lang: 'en' },
-  { phrase: 'help me', weight: 0.88, lang: 'en' },
-  { phrase: 'please help', weight: 0.86, lang: 'en' },
-  { phrase: 'emergency', weight: 0.87, lang: 'en' },
-  { phrase: 'call police', weight: 0.94, lang: 'en' },
-  { phrase: 'leave me alone', weight: 0.89, lang: 'en' },
-  { phrase: 'stop following me', weight: 0.93, lang: 'en' },
-  { phrase: 'dont touch me', weight: 0.94, lang: 'en' },
-  { phrase: "don't touch me", weight: 0.94, lang: 'en' },
-  { phrase: 'help', weight: 0.74, lang: 'en' },
-  { phrase: 'danger', weight: 0.78, lang: 'en' },
-  { phrase: 'sos', weight: 0.85, lang: 'en' },
+  compileRule('save me', 0.92, 'en'),
+  compileRule('help me', 0.88, 'en'),
+  compileRule('please help', 0.86, 'en'),
+  compileRule('emergency', 0.87, 'en'),
+  compileRule('call police', 0.94, 'en'),
+  compileRule('leave me alone', 0.89, 'en'),
+  compileRule('stop following me', 0.93, 'en'),
+  compileRule('dont touch me', 0.94, 'en'),
+  compileRule("don't touch me", 0.94, 'en'),
+  compileRule('help', 0.74, 'en'),
+  compileRule('danger', 0.78, 'en'),
+  compileRule('sos', 0.85, 'en'),
 
   // Hindi / Hinglish (Romanized + Devanagari)
-  { phrase: 'bachao', weight: 0.95, lang: 'hi' },
-  { phrase: 'bachao mujhe', weight: 0.97, lang: 'hi' },
-  { phrase: 'madad karo', weight: 0.93, lang: 'hi' },
-  { phrase: 'meri madad karo', weight: 0.95, lang: 'hi' },
-  { phrase: 'madad', weight: 0.82, lang: 'hi' },
-  { phrase: 'chhodo mujhe', weight: 0.94, lang: 'hi' },
-  { phrase: 'police bulao', weight: 0.95, lang: 'hi' },
-  { phrase: 'khatra', weight: 0.82, lang: 'hi' },
-  { phrase: 'बचाओ', weight: 0.96, lang: 'hi' },
-  { phrase: 'मुझे बचाओ', weight: 0.97, lang: 'hi' },
-  { phrase: 'मदद करो', weight: 0.94, lang: 'hi' },
-  { phrase: 'मदद', weight: 0.83, lang: 'hi' },
-  { phrase: 'छोड़ो मुझे', weight: 0.95, lang: 'hi' },
-  { phrase: 'पुलिस बुलाओ', weight: 0.95, lang: 'hi' },
+  compileRule('bachao', 0.95, 'hi'),
+  compileRule('bachao mujhe', 0.97, 'hi'),
+  compileRule('madad karo', 0.93, 'hi'),
+  compileRule('meri madad karo', 0.95, 'hi'),
+  compileRule('madad', 0.82, 'hi'),
+  compileRule('chhodo mujhe', 0.94, 'hi'),
+  compileRule('police bulao', 0.95, 'hi'),
+  compileRule('khatra', 0.82, 'hi'),
+  compileRule('बचाओ', 0.96, 'hi'),
+  compileRule('मुझे बचाओ', 0.97, 'hi'),
+  compileRule('मदद करो', 0.94, 'hi'),
+  compileRule('मदद', 0.83, 'hi'),
+  compileRule('छोड़ो मुझे', 0.95, 'hi'),
+  compileRule('पुलिस बुलाओ', 0.95, 'hi'),
 ];
 
 // Ordinary conversational patterns where words like "help" or "emergency" are benign
@@ -79,11 +96,7 @@ export function detectEmergencyKeywords(
   const customRules: KeywordRule[] = customKeywords
     .map((k) => normalizeText(k))
     .filter((k) => k.length >= 2)
-    .map((phrase) => ({
-      phrase,
-      weight: 0.9,
-      lang: (/[\u0900-\u097F]/.test(phrase) ? 'hi' : 'en') as 'en' | 'hi',
-    }));
+    .map((phrase) => compileRule(phrase, 0.9, /[\u0900-\u097F]/.test(phrase) ? 'hi' : 'en'));
 
   const combinedRules: KeywordRule[] = options?.customKeywordsOnly
     ? customRules
@@ -92,15 +105,9 @@ export function detectEmergencyKeywords(
   const matched: KeywordRule[] = [];
   for (const rule of combinedRules) {
     // Match whole phrase boundaries for ASCII; substring for Devanagari
-    const isDevanagari = /[\u0900-\u097F]/.test(rule.phrase);
-    let found = false;
-    if (isDevanagari) {
-      found = normalized.includes(rule.phrase);
-    } else {
-      const escaped = rule.phrase.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-      const regex = new RegExp(`(?:^|\\s)${escaped}(?:$|\\s)`, 'i');
-      found = regex.test(normalized);
-    }
+    const found = rule.isDevanagari
+      ? normalized.includes(rule.phrase)
+      : Boolean(rule.regex?.test(normalized));
     if (found) {
       matched.push(rule);
     }
