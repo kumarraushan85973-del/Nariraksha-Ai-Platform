@@ -1,5 +1,6 @@
 import { env, isPostgresUrl, redactDatabaseUrl } from '../config/env';
 import { logger } from '../config/logger';
+import { clearAllCaches } from '../utils/ttlCache';
 import { PostgresAdapter } from './postgresAdapter';
 import { SqliteAdapter } from './sqliteAdapter';
 import type { DbAdapter } from './types';
@@ -38,5 +39,6 @@ export function getDb(): DbAdapter {
 }
 
 export function setDbForTesting(adapter: DbAdapter | null): void {
+  clearAllCaches();
   dbInstance = adapter;
 }

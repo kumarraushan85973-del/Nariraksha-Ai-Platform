@@ -1,8 +1,15 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { logger } from '../config/logger';
+import { TtlCache } from '../utils/ttlCache';
 import { getDb } from './index';
 import type { DbAdapter } from './types';
+
+const migrationStatusCache = new TtlCache<{
+  totalAvailable: number;
+  appliedVersions: string[];
+  pendingVersions: string[];
+}>(60_000, 16);
 
 function listMigrationFiles(client: DbAdapter['client']): { dir: string; files: string[] } {
   const dir = path.resolve(__dirname, '..', '..', 'migrations', client);
@@ -35,16 +42,25 @@ export async function getMigrationStatus(db: DbAdapter = getDb()): Promise<{
   appliedVersions: string[];
   pendingVersions: string[];
 }> {
+  const cached = migrationStatusCache.get(db.client);
+  if (cached && cached.pendingVersions.length === 0) {
+    return cached;
+  }
   const { files } = listMigrationFiles(db.client);
   const appliedSet = await getAppliedMigrationSet(db);
-  return {
+  const status = {
     totalAvailable: files.length,
     appliedVersions: files.filter((f) => appliedSet.has(f)),
     pendingVersions: files.filter((f) => !appliedSet.has(f)),
   };
+  if (status.pendingVersions.length === 0) {
+    migrationStatusCache.set(db.client, status);
+  }
+  return status;
 }
 
 export async function runMigrations(db: DbAdapter = getDb()): Promise<void> {
+  migrationStatusCache.delete(db.client);
   const { dir: migrationDir, files } = listMigrationFiles(db.client);
   const appliedSet = await getAppliedMigrationSet(db);
   const newlyApplied: string[] = [];

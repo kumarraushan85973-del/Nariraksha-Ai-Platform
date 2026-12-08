@@ -71,6 +71,7 @@ export const EmergencyCountdownModal: React.FC<{
   const [manualConsent, setManualConsent] = useState(true);
   const [additionalRecipients, setAdditionalRecipients] = useState<AdditionalSosRecipient[]>([]);
   const videoRef = useRef<HTMLVideoElement | null>(null);
+  const cancelBtnRef = useRef<HTMLButtonElement | null>(null);
   const initializedAlertIdRef = useRef<string | null>(null);
   const autoConfirmAttemptedRef = useRef<boolean>(false);
 
@@ -95,9 +96,17 @@ export const EmergencyCountdownModal: React.FC<{
   }, [alert?.id, alert?.countdownSeconds]);
 
   useEffect(() => {
-    if (videoRef.current && recordingStream && recordingMediaType === 'video_audio') {
-      videoRef.current.srcObject = recordingStream;
+    const el = videoRef.current;
+    if (el && recordingStream && recordingMediaType === 'video_audio') {
+      el.srcObject = recordingStream;
+    } else if (el) {
+      el.srcObject = null;
     }
+    return () => {
+      if (el) {
+        el.srcObject = null;
+      }
+    };
   }, [recordingStream, recordingMediaType]);
 
   const handleConfirm = useCallback(async () => {
@@ -158,6 +167,23 @@ export const EmergencyCountdownModal: React.FC<{
     }
   }, [activeAlertId, secondsLeft, isResolved, busy]);
 
+  useEffect(() => {
+    if (alert && !resolvedAlert) {
+      cancelBtnRef.current?.focus();
+    }
+  }, [alert?.id, resolvedAlert]);
+
+  useEffect(() => {
+    if (!alert) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape' && resolvedAlert) {
+        onClose();
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [alert, resolvedAlert, onClose]);
+
   if (!alert) return null;
 
   const handleCancel = async () => {
@@ -176,7 +202,13 @@ export const EmergencyCountdownModal: React.FC<{
   };
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/80 backdrop-blur-sm p-4 overflow-y-auto">
+    <div
+      role="dialog"
+      aria-modal="true"
+      aria-labelledby="sos-modal-title"
+      aria-describedby="sos-modal-desc"
+      className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/80 backdrop-blur-sm p-4 overflow-y-auto"
+    >
       <div className="w-full max-w-lg rounded-2xl border border-rose-500/40 bg-white dark:bg-slate-900 shadow-2xl overflow-hidden my-auto">
         <div
           className={`px-6 py-4 flex items-center justify-between ${
@@ -186,16 +218,16 @@ export const EmergencyCountdownModal: React.FC<{
           }`}
         >
           <div className="flex items-center gap-2.5">
-            <ShieldAlert className="w-6 h-6" />
+            <ShieldAlert className="w-6 h-6" aria-hidden="true" />
             <div>
-              <h2 className="font-display font-bold text-lg">
+              <h2 id="sos-modal-title" className="font-display font-bold text-lg">
                 {resolvedAlert
                   ? resolvedAlert.status === 'cancelled_false_alarm'
                     ? 'False Alarm Cancelled'
                     : 'Emergency Alert Processed'
                   : 'Potential Emergency Detected'}
               </h2>
-              <p className="text-xs text-white/90">
+              <p id="sos-modal-desc" className="text-xs text-white/90">
                 {alert.testMode
                   ? 'TEST MODE ACTIVE — No real emergency services or live SMS/calls will be sent'
                   : 'Live Emergency Dispatch Workflow'}
@@ -203,7 +235,12 @@ export const EmergencyCountdownModal: React.FC<{
             </div>
           </div>
           {!resolvedAlert && (
-            <div className="text-2xl font-mono font-extrabold bg-black/25 px-3 py-1 rounded-xl">
+            <div
+              role="timer"
+              aria-live="polite"
+              aria-label={`${secondsLeft} seconds until emergency alert dispatch`}
+              className="text-2xl font-mono font-extrabold bg-black/25 px-3 py-1 rounded-xl"
+            >
               {secondsLeft}s
             </div>
           )}
@@ -394,6 +431,7 @@ export const EmergencyCountdownModal: React.FC<{
                     <div className="flex gap-1.5">
                       <input
                         type="tel"
+                        aria-label="Optional authorized extra recipient phone number"
                         value={manualPhone}
                         onChange={(e) => setManualPhone(e.target.value)}
                         placeholder="+919876543210 or +14155552671"
@@ -440,6 +478,7 @@ export const EmergencyCountdownModal: React.FC<{
                             {r.phone}
                             <button
                               type="button"
+                              aria-label={`Remove recipient ${r.phone}`}
                               onClick={() =>
                                 setAdditionalRecipients((prev) =>
                                   prev.filter((item) => item.phone !== r.phone)
@@ -459,7 +498,7 @@ export const EmergencyCountdownModal: React.FC<{
           )}
 
           {error && (
-            <div className="p-3 rounded-xl bg-rose-500/15 border border-rose-500/30 text-rose-600 dark:text-rose-300 text-sm">
+            <div role="alert" className="p-3 rounded-xl bg-rose-500/15 border border-rose-500/30 text-rose-600 dark:text-rose-300 text-sm">
               {error}
             </div>
           )}
@@ -475,17 +514,18 @@ export const EmergencyCountdownModal: React.FC<{
                 />
               </div>
               <p className="text-xs text-slate-600 dark:text-slate-400 flex items-start gap-2">
-                <AlertTriangle className="w-4 h-4 text-amber-500 shrink-0 mt-0.5" />
+                <AlertTriangle className="w-4 h-4 text-amber-500 shrink-0 mt-0.5" aria-hidden="true" />
                 If this is a false alarm, click <strong>Cancel False Alarm</strong> (any active recording will be discarded immediately). Otherwise, your GPS link is sent and camera/audio evidence is preserved.
               </p>
               <div className="flex flex-col sm:flex-row gap-3 pt-2">
                 <button
+                  ref={cancelBtnRef}
                   type="button"
                   disabled={busy}
                   onClick={handleCancel}
                   className="flex-1 py-3 px-4 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white font-semibold flex items-center justify-center gap-2 disabled:opacity-60"
                 >
-                  <XCircle className="w-5 h-5" /> I Am Safe — Cancel Alarm
+                  <XCircle className="w-5 h-5" aria-hidden="true" /> I Am Safe — Cancel Alarm
                 </button>
                 <button
                   type="button"

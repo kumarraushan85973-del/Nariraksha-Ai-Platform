@@ -2,19 +2,20 @@ import { Router } from 'express';
 import { z } from 'zod';
 import { getDb } from '../db';
 import { type AuthenticatedRequest, requireAuth } from '../middleware/auth';
-import { validateBody } from '../middleware/validate';
+import { validateBody, validateParamId } from '../middleware/validate';
 import {
   cancelEmergencyAlert,
   confirmEmergencyAlert,
   createEmergencyAlert,
+  type EmergencyAlertRow,
   getSosLocationTrail,
+  hydrateAlertsWithDetails,
   recordLiveSosLocation,
   updateEmergencyGpsRecipients,
 } from '../services/emergencyService';
 import {
   deleteEvidence,
   getEvidenceFile,
-  getEvidenceForAlert,
   listAllEvidenceForUser,
   saveSosEvidence,
 } from '../services/evidenceService';
@@ -147,63 +148,12 @@ router.get('/history', requireAuth, async (req: AuthenticatedRequest, res, next)
     const statusFilter = typeof req.query.status === 'string' ? req.query.status : undefined;
     const search = typeof req.query.q === 'string' ? req.query.q.trim().toLowerCase() : undefined;
 
-    const alertsRes = await db.query<{
-      id: string;
-      detection_event_id: string | null;
-      trigger_type: string;
-      detected_keyword: string | null;
-      sound_category: string;
-      confidence: number;
-      status: string;
-      countdown_seconds: number;
-      test_mode: boolean | number;
-      latitude: number | null;
-      longitude: number | null;
-      maps_url: string | null;
-      cancellation_reason: string | null;
-      triggered_at: string;
-      resolved_at: string | null;
-    }>('SELECT * FROM emergency_alerts WHERE user_id = $1 ORDER BY triggered_at DESC LIMIT 100', [userId]);
-
-    let alerts = await Promise.all(
-      alertsRes.rows.map(async (a) => {
-        const [deliveriesRes, evidence, locationTrail] = await Promise.all([
-          db.query('SELECT * FROM alert_deliveries WHERE alert_id = $1', [a.id]),
-          getEvidenceForAlert(a.id),
-          getSosLocationTrail(a.id),
-        ]);
-        return {
-          id: a.id,
-          detectionEventId: a.detection_event_id,
-          triggerType: a.trigger_type,
-          detectedKeyword: a.detected_keyword,
-          soundCategory: a.sound_category,
-          confidence: Number(a.confidence),
-          status: a.status,
-          countdownSeconds: Number(a.countdown_seconds),
-          testMode: Boolean(a.test_mode),
-          latitude: a.latitude !== null ? Number(a.latitude) : null,
-          longitude: a.longitude !== null ? Number(a.longitude) : null,
-          mapsUrl: a.maps_url,
-          cancellationReason: a.cancellation_reason,
-          triggeredAt: a.triggered_at,
-          resolvedAt: a.resolved_at,
-          evidence,
-          locationTrail,
-          deliveries: deliveriesRes.rows.map((d) => ({
-            id: d.id,
-            contactId: d.contact_id,
-            contactName: d.contact_name,
-            channel: d.channel,
-            provider: d.provider,
-            status: d.status,
-            providerMessageId: d.provider_message_id,
-            errorMessage: d.error_message,
-            attemptedAt: d.attempted_at,
-          })),
-        };
-      })
+    const alertsRes = await db.query<EmergencyAlertRow>(
+      'SELECT * FROM emergency_alerts WHERE user_id = $1 ORDER BY triggered_at DESC LIMIT 100',
+      [userId]
     );
+
+    let alerts = await hydrateAlertsWithDetails(alertsRes.rows);
 
     if (statusFilter && statusFilter !== 'all') {
       alerts = alerts.filter((a) => a.status === statusFilter);
@@ -239,6 +189,7 @@ const uploadEvidenceSchema = z.object({
 router.post(
   '/:alertId/evidence',
   requireAuth,
+  validateParamId('alertId'),
   validateBody(uploadEvidenceSchema),
   async (req: AuthenticatedRequest, res, next) => {
     try {
@@ -296,7 +247,7 @@ router.get('/evidence', requireAuth, async (req: AuthenticatedRequest, res, next
   }
 });
 
-router.get('/evidence/:evidenceId', requireAuth, async (req: AuthenticatedRequest, res, next) => {
+router.get('/evidence/:evidenceId', requireAuth, validateParamId('evidenceId'), async (req: AuthenticatedRequest, res, next) => {
   try {
     const file = await getEvidenceFile(req.user!.userId, String(req.params.evidenceId));
     if (!file) {
@@ -317,7 +268,7 @@ router.get('/evidence/:evidenceId', requireAuth, async (req: AuthenticatedReques
   }
 });
 
-router.delete('/evidence/:evidenceId', requireAuth, async (req: AuthenticatedRequest, res, next) => {
+router.delete('/evidence/:evidenceId', requireAuth, validateParamId('evidenceId'), async (req: AuthenticatedRequest, res, next) => {
   try {
     const deleted = await deleteEvidence(req.user!.userId, String(req.params.evidenceId));
     if (!deleted) {
@@ -340,6 +291,7 @@ const liveLocationSchema = z.object({
 router.post(
   '/:alertId/location',
   requireAuth,
+  validateParamId('alertId'),
   validateBody(liveLocationSchema),
   async (req: AuthenticatedRequest, res, next) => {
     try {
@@ -372,7 +324,7 @@ router.post(
   }
 );
 
-router.get('/:alertId/location-trail', requireAuth, async (req: AuthenticatedRequest, res, next) => {
+router.get('/:alertId/location-trail', requireAuth, validateParamId('alertId'), async (req: AuthenticatedRequest, res, next) => {
   try {
     const db = getDb();
     const alertRes = await db.query(
@@ -397,6 +349,7 @@ const gpsRecipientsSchema = z.object({
 router.put(
   '/:alertId/gps-recipients',
   requireAuth,
+  validateParamId('alertId'),
   validateBody(gpsRecipientsSchema),
   async (req: AuthenticatedRequest, res, next) => {
     try {

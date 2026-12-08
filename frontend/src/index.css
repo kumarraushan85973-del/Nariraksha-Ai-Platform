@@ -9,6 +9,10 @@
   h1, h2, h3, .font-display {
     font-family: 'Plus Jakarta Sans', 'Inter', system-ui, sans-serif;
   }
+  :focus-visible {
+    outline: 2px solid #e11d48;
+    outline-offset: 2px;
+  }
 }
 
 @keyframes pulseRing {

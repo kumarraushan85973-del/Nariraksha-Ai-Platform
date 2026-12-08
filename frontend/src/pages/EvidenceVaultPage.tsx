@@ -1,5 +1,6 @@
-import { Download, ExternalLink, Film, Mic, Play, Search, Trash2, Video } from 'lucide-react';
+import { Download, ExternalLink, Film, Mic, Search, Trash2, Video } from 'lucide-react';
 import React, { useEffect, useMemo, useState } from 'react';
+import { EvidenceMediaPreview } from '../components/EvidenceMediaPreview';
 import { StatusBadge } from '../components/StatusBadge';
 import { api } from '../services/api';
 import { formatDurationSeconds } from '../services/evidenceRecorder';
@@ -112,37 +113,16 @@ const VaultMediaCard: React.FC<{
         </div>
 
         {error && (
-          <div className="p-2.5 rounded-lg bg-rose-500/10 text-rose-500 text-xs">{error}</div>
+          <div role="alert" className="p-2.5 rounded-lg bg-rose-500/10 text-rose-600 dark:text-rose-400 text-xs">
+            {error}
+          </div>
         )}
 
-        {blobUrl ? (
-          item.mediaType === 'video_audio' ? (
-            <video
-              controls
-              autoPlay
-              playsInline
-              preload="metadata"
-              src={blobUrl}
-              className="w-full h-52 rounded-xl bg-black border border-slate-800"
-            />
-          ) : (
-            <div className="p-3 rounded-xl bg-slate-950 border border-slate-800">
-              <audio controls autoPlay src={blobUrl} className="w-full" />
-            </div>
-          )
-        ) : (
-          <button
-            type="button"
-            disabled={loading}
-            onClick={() => void ensureLoaded()}
-            className="w-full h-32 rounded-xl border border-dashed border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-950/60 hover:border-rose-500/50 flex flex-col items-center justify-center gap-2 text-xs font-semibold text-slate-600 dark:text-slate-300 transition"
-          >
-            <div className="w-10 h-10 rounded-full bg-rose-600 text-white flex items-center justify-center shadow-md shadow-rose-600/25">
-              <Play className="w-4 h-4 ml-0.5" />
-            </div>
-            {loading ? 'Loading Media Stream...' : 'Click to Play Recording'}
-          </button>
-        )}
+        <EvidenceMediaPreview
+          item={item}
+          externalBlobUrl={blobUrl}
+          onLoadedBlobUrl={(url) => setBlobUrl(url)}
+        />
       </div>
 
       <div className="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-slate-200 dark:border-slate-800 text-xs">

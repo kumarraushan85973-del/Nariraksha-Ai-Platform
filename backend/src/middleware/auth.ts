@@ -3,6 +3,9 @@ import jwt from 'jsonwebtoken';
 import { env } from '../config/env';
 import { logger } from '../config/logger';
 import { getDb } from '../db';
+import { TtlCache } from '../utils/ttlCache';
+
+const activeUserCache = new TtlCache<AuthPayload>(10_000, 1000);
 
 export interface AuthPayload {
   userId: string;
@@ -46,6 +49,11 @@ export function verifyAuthToken(token: string): AuthPayload {
 }
 
 export async function findActiveUserById(userId: string): Promise<AuthPayload | null> {
+  const cached = activeUserCache.get(userId);
+  if (cached) {
+    return cached;
+  }
+
   const db = getDb();
   const userRes = await db.query<{
     id: string;
@@ -59,12 +67,18 @@ export async function findActiveUserById(userId: string): Promise<AuthPayload | 
   }
 
   const row = userRes.rows[0];
-  return {
+  const payload: AuthPayload = {
     userId: row.id,
     email: row.email,
     name: row.name,
     isDemo: Boolean(row.is_demo),
   };
+  activeUserCache.set(userId, payload);
+  return payload;
+}
+
+export function invalidateActiveUserCache(userId: string): void {
+  activeUserCache.delete(userId);
 }
 
 export async function requireAuth(

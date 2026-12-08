@@ -270,9 +270,18 @@ export function playSyntheticTestTone(preset: 'scream' | 'shouting' | 'normal'):
     osc.stop(now + 0.4);
   }
 
-  setTimeout(() => {
-    ctx.close().catch(() => {});
-  }, 1000);
+  const cleanupTimer = window.setTimeout(() => {
+    if (ctx.state !== 'closed') {
+      ctx.close().catch(() => {});
+    }
+  }, 1100);
+
+  osc.onended = () => {
+    window.clearTimeout(cleanupTimer);
+    if (ctx.state !== 'closed') {
+      ctx.close().catch(() => {});
+    }
+  };
 }
 
 export const SAMPLE_SCENARIOS: Record<

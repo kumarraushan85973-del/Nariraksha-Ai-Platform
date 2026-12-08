@@ -152,8 +152,9 @@ export const IntegrationsPage: React.FC<{
 
         <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-4">
           <div>
-            <label className="block text-xs text-slate-500 mb-1">Active AI Provider</label>
+            <label htmlFor="cfg-ai-provider" className="block text-xs text-slate-600 dark:text-slate-400 mb-1">Active AI Provider</label>
             <select
+              id="cfg-ai-provider"
               value={activeProvider}
               onChange={(e) => setActiveProvider(e.target.value as AiProviderId)}
               className="w-full px-3 py-2 rounded-xl bg-slate-100 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-sm"
@@ -166,8 +167,9 @@ export const IntegrationsPage: React.FC<{
           </div>
 
           <div>
-            <label className="block text-xs text-slate-500 mb-1">Speech Recognition Language</label>
+            <label htmlFor="cfg-language" className="block text-xs text-slate-600 dark:text-slate-400 mb-1">Speech Recognition Language</label>
             <select
+              id="cfg-language"
               value={language}
               onChange={(e) => setLanguage(e.target.value as 'en' | 'hi' | 'bilingual')}
               className="w-full px-3 py-2 rounded-xl bg-slate-100 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-sm"
@@ -179,10 +181,11 @@ export const IntegrationsPage: React.FC<{
           </div>
 
           <div>
-            <label className="block text-xs text-slate-500 mb-1">
+            <label htmlFor="cfg-threshold" className="block text-xs text-slate-600 dark:text-slate-400 mb-1">
               Confidence Threshold ({Math.round(threshold * 100)}%)
             </label>
             <input
+              id="cfg-threshold"
               type="range"
               min="0.40"
               max="0.95"
@@ -194,10 +197,11 @@ export const IntegrationsPage: React.FC<{
           </div>
 
           <div>
-            <label className="block text-xs text-slate-500 mb-1">
+            <label htmlFor="cfg-countdown" className="block text-xs text-slate-600 dark:text-slate-400 mb-1">
               Cancellation Countdown ({countdown}s)
             </label>
             <input
+              id="cfg-countdown"
               type="range"
               min="5"
               max="30"
@@ -210,10 +214,11 @@ export const IntegrationsPage: React.FC<{
         </div>
 
         <div className="max-w-md">
-          <label className="block text-xs text-slate-500 mb-1">
+          <label htmlFor="cfg-recording-duration" className="block text-xs text-slate-600 dark:text-slate-400 mb-1">
             SOS Video / Audio Recording Duration ({formatDurationSeconds(sosRecordingDurationSeconds)} • {sosRecordingDurationSeconds}s)
           </label>
           <input
+            id="cfg-recording-duration"
             type="range"
             min={MIN_SOS_RECORDING_SECONDS}
             max={MAX_SOS_RECORDING_SECONDS}
@@ -222,7 +227,7 @@ export const IntegrationsPage: React.FC<{
             onChange={(e) => setSosRecordingDurationSeconds(Number(e.target.value))}
             className="w-full accent-rose-600 mt-1"
           />
-          <div className="flex justify-between text-[10px] text-slate-400 mt-0.5">
+          <div className="flex justify-between text-[10px] text-slate-500 mt-0.5">
             <span>30s</span>
             <span>3:00 (Default)</span>
             <span>10:00 (Max)</span>
@@ -231,12 +236,12 @@ export const IntegrationsPage: React.FC<{
 
         {/* Custom Keywords */}
         <div className="space-y-2">
-          <label className="block text-xs text-slate-500">Configurable Emergency Keywords (English / Hindi / Hinglish)</label>
+          <label htmlFor="cfg-new-keyword" className="block text-xs text-slate-600 dark:text-slate-400">Configurable Emergency Keywords (English / Hindi / Hinglish)</label>
           <div className="flex flex-wrap gap-2">
             {['help', 'save me', 'bachao', 'madad karo', 'emergency'].map((core) => (
               <span
                 key={core}
-                className="px-2.5 py-1 rounded-full bg-slate-100 dark:bg-slate-800 text-xs text-slate-600 dark:text-slate-300"
+                className="px-2.5 py-1 rounded-full bg-slate-100 dark:bg-slate-800 text-xs text-slate-700 dark:text-slate-300"
               >
                 {core} (built-in)
               </span>
@@ -249,15 +254,17 @@ export const IntegrationsPage: React.FC<{
                 {kw}
                 <button
                   type="button"
+                  aria-label={`Remove keyword ${kw}`}
                   onClick={() => setCustomKeywords(customKeywords.filter((k) => k !== kw))}
                 >
-                  <X className="w-3 h-3" />
+                  <X className="w-3 h-3" aria-hidden="true" />
                 </button>
               </span>
             ))}
           </div>
           <div className="flex gap-2 max-w-md pt-1">
             <input
+              id="cfg-new-keyword"
               type="text"
               value={newKeyword}
               onChange={(e) => setNewKeyword(e.target.value)}

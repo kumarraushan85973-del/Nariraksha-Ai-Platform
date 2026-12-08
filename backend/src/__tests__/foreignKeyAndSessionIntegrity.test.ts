@@ -43,17 +43,17 @@ describe('Foreign Key Integrity, Session Propagation, Migration, Email & Persist
     setDbForTesting(null);
   });
 
-  it('Keeps PRAGMA foreign_keys = ON and applies all 6 SQLite migrations cleanly', async () => {
+  it('Keeps PRAGMA foreign_keys = ON and applies all 7 SQLite migrations cleanly', async () => {
     const fkRes = await testDb.query<{ foreign_keys: number }>('PRAGMA foreign_keys');
     assert.equal(Number(fkRes.rows[0]?.foreign_keys), 1);
 
     const migStatus = await getMigrationStatus(testDb);
     assert.equal(migStatus.pendingVersions.length, 0);
-    assert.equal(migStatus.appliedVersions.length, 6);
+    assert.equal(migStatus.appliedVersions.length, 7);
 
     const healthRes = await request(app).get('/api/health');
     assert.equal(healthRes.status, 200);
-    assert.equal(healthRes.body.database.appliedMigrations.length, 6);
+    assert.equal(healthRes.body.database.appliedMigrations.length, 7);
     assert.equal(healthRes.body.database.pendingMigrations.length, 0);
   });
 
